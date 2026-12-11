@@ -1,0 +1,154 @@
+/* DnD NPC Director & Lore Tracker — warm-slate tabletop console theme.
+   Dark by default (low-glare at the DM screen); light parchment via [data-theme="light"]. */
+:root {
+  --lib-font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --lib-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --lib-mono: var(--lib-font-mono);
+  --lib-font-display: var(--lib-font);
+
+  --lib-bg: #111318;
+  --lib-surface: #181b22;
+  --lib-bg-1: #181b22;
+  --lib-bg-2: #20242e;
+  --lib-ink: #ebe7de;
+  --lib-ink-2: #cfc9bc;
+  --lib-muted: #938e82;
+  --lib-line: #2c313d;
+  --lib-line-soft: #232732;
+  --lib-track: #222631;
+  --lib-input-bg: #12151b;
+  --lib-disabled-bg: #1d212b;
+  --lib-overlay: rgba(8, 10, 14, .68);
+  --lib-toast-bg: #232834;
+
+  --lib-accent: #d99b38;
+  --lib-accent-strong: #e8b054;
+  --lib-accent-contrast: #161108;
+  --lib-accent-ink: #161108;
+  --lib-accent-tint: rgba(217, 155, 56, .14);
+  --lib-focus: #e8b054;
+  --lib-focus-ring: rgba(217, 155, 56, .35);
+
+  --lib-ok: #3fb978;
+  --lib-warn: #e0a038;
+  --lib-danger: #e25d55;
+  --lib-info: #68a4e8;
+
+  --lib-radius: 6px;
+  --lib-radius-sm: 4px;
+  --lib-radius-lg: 10px;
+  --lib-border-w: 1px;
+  --lib-shadow: 0 12px 32px rgba(0, 0, 0, .42);
+
+  /* Shell */
+  --lib-shell-bg: var(--lib-bg);
+  --lib-shell-side-bg: #14171d;
+  --lib-shell-topbar-bg: #14171d;
+  --lib-shell-ink: var(--lib-ink);
+  --lib-shell-line: var(--lib-line);
+  --lib-shell-side-w: 224px;
+  --lib-shell-topbar-h: 52px;
+
+  /* Markdown */
+  --lib-md-code-bg: #202530;
+  --lib-md-pre-bg: #13161d;
+  --lib-md-th-bg: #1e232e;
+  --lib-md-font-size: 14px;
+
+  /* Charts / BarList */
+  --lib-chart-1: #d99b38;
+  --lib-chart-2: #68a4e8;
+  --lib-chart-3: #3fb978;
+  --lib-chart-4: #b985e2;
+  --lib-chart-5: #e25d55;
+  --lib-chart-grid: #272c37;
+  --lib-chart-axis-ink: #938e82;
+
+  /* Tables */
+  --lib-table-font-size: 13.5px;
+  --lib-table-ink: var(--lib-ink);
+  --lib-table-head-ink: var(--lib-muted);
+  --lib-table-head-ink-hover: var(--lib-ink);
+  --lib-table-head-ink-active: var(--lib-accent);
+  --lib-table-head-rule: 1px solid var(--lib-line);
+  --lib-table-row-rule: 1px solid var(--lib-line-soft);
+  --lib-table-row-bg-hover: rgba(217, 155, 56, .06);
+  --lib-table-row-bg-selected: rgba(217, 155, 56, .12);
+
+  /* Segmented control */
+  --lib-seg-bg: var(--lib-input-bg);
+  --lib-seg-border: var(--lib-line);
+  --lib-seg-ink: var(--lib-muted);
+  --lib-seg-ink-hover: var(--lib-ink);
+  --lib-seg-on-bg: var(--lib-accent);
+  --lib-seg-on-ink: var(--lib-accent-contrast);
+  --lib-seg-radius: var(--lib-radius-sm);
+
+  /* TreeGraph */
+  --lib-treegraph-font: var(--lib-font-mono);
+  --lib-treegraph-bg: transparent;
+  --lib-treegraph-node-bg: var(--lib-surface);
+  --lib-treegraph-node-border: var(--lib-line);
+  --lib-treegraph-edge: #3b4150;
+  --lib-treegraph-edge-label: var(--lib-muted);
+  --lib-treegraph-text: var(--lib-ink);
+  --lib-treegraph-subtext: var(--lib-muted);
+  --lib-treegraph-lit: var(--lib-accent-strong);
+  --lib-treegraph-lit-bg: #352812;
+  --lib-treegraph-lit-text: #fff5df;
+  --lib-treegraph-glow: rgba(217, 155, 56, 0.55);
+  --lib-treegraph-kind-input: var(--lib-info);
+  --lib-treegraph-kind-decision: var(--lib-accent);
+  --lib-treegraph-kind-trigger: #b985e2;
+  --lib-treegraph-kind-error: var(--lib-danger);
+}
+
+[data-theme="light"] {
+  --lib-bg: #f6f3ec;
+  --lib-surface: #fffdf8;
+  --lib-bg-1: #fffdf8;
+  --lib-bg-2: #ede8dc;
+  --lib-ink: #1f1b16;
+  --lib-ink-2: #3d362d;
+  --lib-muted: #6e6659;
+  --lib-line: #ddd5c5;
+  --lib-line-soft: #e9e3d7;
+  --lib-track: #e6dfd0;
+  --lib-input-bg: #ffffff;
+  --lib-disabled-bg: #f0ebe0;
+  --lib-overlay: rgba(28, 23, 17, .42);
+  --lib-toast-bg: #231e17;
+
+  --lib-accent: #9c6311;
+  --lib-accent-strong: #7d4e0b;
+  --lib-accent-contrast: #ffffff;
+  --lib-accent-ink: #ffffff;
+  --lib-accent-tint: rgba(156, 99, 17, .11);
+  --lib-focus: #9c6311;
+  --lib-focus-ring: rgba(156, 99, 17, .28);
+
+  --lib-ok: #1d7f4e;
+  --lib-warn: #a6690c;
+  --lib-danger: #bd3730;
+  --lib-info: #2564a8;
+  --lib-shadow: 0 10px 28px rgba(31, 27, 22, .12);
+
+  --lib-shell-side-bg: #efeae0;
+  --lib-shell-topbar-bg: #f8f5ee;
+
+  --lib-md-code-bg: #ede7da;
+  --lib-md-pre-bg: #f3efe6;
+  --lib-md-th-bg: #ede7da;
+
+  /* TreeGraph */
+  --lib-treegraph-node-bg: #fffdf8;
+  --lib-treegraph-node-border: #cfc6b4;
+  --lib-treegraph-edge: #b8ae9c;
+  --lib-treegraph-edge-label: #6e6659;
+  --lib-treegraph-text: #1f1b16;
+  --lib-treegraph-subtext: #6e6659;
+  --lib-treegraph-lit: #9c6311;
+  --lib-treegraph-lit-bg: #f5ead4;
+  --lib-treegraph-lit-text: #1f1b16;
+  --lib-treegraph-glow: rgba(156, 99, 17, 0.4);
+}

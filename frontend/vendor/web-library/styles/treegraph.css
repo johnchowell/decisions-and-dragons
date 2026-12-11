@@ -1,0 +1,152 @@
+/* TreeGraph: SVG tree & auto-arranging directed state graph with lit path.
+   Every value reads a --lib-treegraph-* token with a neutral dark fallback;
+   themes override at :root. */
+.lib-treegraph {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--lib-treegraph-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  background: var(--lib-treegraph-bg, transparent);
+}
+
+.lib-treegraph--auto {
+  margin: 0 auto;
+  user-select: none;
+}
+
+.lib-treegraph__arrow {
+  fill: var(--lib-treegraph-edge, #4b5263);
+}
+.lib-treegraph__arrow--lit {
+  fill: var(--lib-treegraph-lit, #f5b83d);
+}
+.lib-treegraph__arrow--cross {
+  fill: var(--lib-treegraph-kind-trigger, #a78bfa);
+}
+
+.lib-treegraph__edge path,
+.lib-treegraph__edge .lib-treegraph__edge-line {
+  fill: none;
+  stroke: var(--lib-treegraph-edge, #3a3f4b);
+  stroke-width: 1.5;
+  transition: stroke 160ms ease, stroke-width 160ms ease, opacity 160ms ease;
+}
+
+.lib-treegraph__edge .lib-treegraph__edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+.lib-treegraph__edge--cross .lib-treegraph__edge-line {
+  stroke: color-mix(in srgb, var(--lib-treegraph-kind-trigger, #a78bfa) 72%, var(--lib-treegraph-edge, #3a3f4b));
+  stroke-dasharray: 5 4;
+  stroke-width: 1.4;
+}
+
+.lib-treegraph__edge.is-flowing .lib-treegraph__edge-line {
+  stroke-dasharray: 7 5;
+  animation: lib-treegraph-flow 1.2s linear infinite;
+}
+
+.lib-treegraph__edge-label {
+  fill: var(--lib-treegraph-edge-label, #9aa4b5);
+  font-size: 9.5px;
+  font-weight: 500;
+  transition: fill 160ms ease;
+  pointer-events: none;
+}
+
+.lib-treegraph__pill rect {
+  fill: color-mix(in srgb, var(--lib-treegraph-node-bg, #171a21) 92%, #000);
+  stroke: var(--lib-treegraph-node-border, #3a3f4b);
+  stroke-width: 0.9;
+  transition: stroke 160ms ease, fill 160ms ease;
+}
+
+.lib-treegraph__edge--cross .lib-treegraph__pill rect {
+  stroke: color-mix(in srgb, var(--lib-treegraph-kind-trigger, #a78bfa) 55%, var(--lib-treegraph-node-border, #3a3f4b));
+}
+
+.lib-treegraph__edge.is-lit path,
+.lib-treegraph__edge.is-lit .lib-treegraph__edge-line {
+  stroke: var(--lib-treegraph-lit, #f5b83d);
+  stroke-width: 2.3;
+  filter: drop-shadow(0 0 4px var(--lib-treegraph-glow, rgba(245, 184, 61, 0.65)));
+}
+.lib-treegraph__edge.is-lit .lib-treegraph__edge-hit {
+  stroke: transparent;
+  filter: none;
+}
+.lib-treegraph__edge.is-lit .lib-treegraph__edge-label {
+  fill: var(--lib-treegraph-lit, #f5b83d);
+}
+.lib-treegraph__edge.is-lit .lib-treegraph__pill rect {
+  stroke: var(--lib-treegraph-lit, #f5b83d);
+}
+.lib-treegraph__edge.is-clickable {
+  cursor: pointer;
+}
+
+.lib-treegraph__node rect {
+  fill: var(--lib-treegraph-node-bg, #171a21);
+  stroke: var(--lib-treegraph-node-border, #3a3f4b);
+  stroke-width: 1.3;
+  transition: fill 160ms ease, stroke 160ms ease, opacity 160ms ease, filter 160ms ease;
+}
+.lib-treegraph__label {
+  fill: var(--lib-treegraph-text, #d7dbe3);
+  font-weight: 600;
+  pointer-events: none;
+}
+.lib-treegraph__sublabel {
+  fill: var(--lib-treegraph-subtext, #7c8494);
+  font-size: 9.5px;
+  pointer-events: none;
+}
+
+/* Kinds: a colored border tells them apart before anything is lit. */
+.lib-treegraph__node--input rect { stroke: var(--lib-treegraph-kind-input, #5b8def); }
+.lib-treegraph__node--decision rect { stroke: var(--lib-treegraph-kind-decision, #5b8def); }
+.lib-treegraph__node--data rect,
+.lib-treegraph__node--text rect { stroke: var(--lib-treegraph-kind-data, #3fb68b); }
+.lib-treegraph__node--trigger rect { stroke: var(--lib-treegraph-kind-trigger, #a78bfa); }
+.lib-treegraph__node--stop rect { stroke: var(--lib-treegraph-kind-stop, #2ea043); }
+.lib-treegraph__node--error rect { stroke: var(--lib-treegraph-kind-error, #e5534b); }
+
+.lib-treegraph__node.is-lit rect {
+  fill: var(--lib-treegraph-lit-bg, #3a2c0d);
+  stroke: var(--lib-treegraph-lit, #f5b83d);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px var(--lib-treegraph-glow, rgba(245, 184, 61, 0.65)));
+}
+.lib-treegraph__node.is-lit .lib-treegraph__label { fill: var(--lib-treegraph-lit-text, #fff4dc); }
+.lib-treegraph__node.is-hovered rect {
+  stroke-width: 2.2;
+  filter: drop-shadow(0 0 8px var(--lib-treegraph-glow, rgba(245, 184, 61, 0.75)));
+}
+.lib-treegraph__node.is-active rect { animation: lib-treegraph-pulse 1.2s ease-in-out infinite; }
+.lib-treegraph__node.is-dim,
+.lib-treegraph__edge.is-dim { opacity: var(--lib-treegraph-dim, 0.25); }
+.lib-treegraph__node.is-clickable { cursor: pointer; }
+
+@keyframes lib-treegraph-pulse {
+  0%, 100% { filter: drop-shadow(0 0 3px var(--lib-treegraph-glow, rgba(245, 184, 61, 0.65))); }
+  50% { filter: drop-shadow(0 0 12px var(--lib-treegraph-glow, rgba(245, 184, 61, 0.9))); }
+}
+
+@keyframes lib-treegraph-flow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-treegraph__edge path,
+  .lib-treegraph__edge .lib-treegraph__edge-line,
+  .lib-treegraph__edge-label,
+  .lib-treegraph__node rect { transition: none; }
+  .lib-treegraph__node.is-active rect,
+  .lib-treegraph__edge.is-flowing .lib-treegraph__edge-line { animation: none; }
+}

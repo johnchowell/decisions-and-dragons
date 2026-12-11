@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "decisions-and-dragons"
+version = "1.0.0"
+description = "Cross-platform local tabletop NPC decision server, campaign event graph, 5e dice engine, and JSON lore tracker."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+d3 = [
+    "torch>=2.2",
+    "transformers>=4.48",
+    "safetensors>=0.4",
+    "accelerate>=0.30",
+    "huggingface_hub>=0.25",
+    "pillow>=10.0",
+    "einops",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+decisions-and-dragons = "decisions_and_dragons.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["decisions_and_dragons*"]
+
+[tool.setuptools.package-data]
+decisions_and_dragons = ["static/**/*", "static/*"]

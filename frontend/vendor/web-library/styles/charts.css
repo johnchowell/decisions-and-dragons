@@ -1,0 +1,247 @@
+/* TimeSeriesChart, BarList, StatCard — merged from tabletopdlc's StatChart
+   styles and shadowprecision's inline chart styles. */
+
+.lib-chart { margin: var(--lib-chart-margin, 8px 0 4px); font-family: var(--lib-font, system-ui, sans-serif); }
+.lib-chart svg { display: block; }
+
+.lib-chart__grid {
+  stroke: var(--lib-chart-grid, var(--lib-line, #e4e6ea));
+  opacity: var(--lib-chart-grid-opacity, 1);
+}
+.lib-chart__axis {
+  font-size: var(--lib-chart-axis-size, 10px);
+  font-family: var(--lib-chart-axis-font, inherit);
+  fill: var(--lib-chart-axis-ink, var(--lib-muted, #9aa0a8));
+}
+.lib-chart__bar { opacity: var(--lib-chart-bar-opacity, 0.85); }
+.lib-chart__annotation-label {
+  font-size: var(--lib-chart-axis-size, 10px);
+  font-family: var(--lib-chart-axis-font, inherit);
+}
+
+/* Dot / strip distribution */
+.lib-dotplot__dot { opacity: var(--lib-dot-opacity, 0.68); }
+
+/* 2D matrix heatmap */
+.lib-heat { font-family: var(--lib-font, system-ui, sans-serif); }
+.lib-heat__label {
+  font-size: var(--lib-heat-label-size, 10px);
+  font-family: var(--lib-chart-axis-font, inherit);
+  fill: var(--lib-chart-axis-ink, var(--lib-muted, #9aa0a8));
+}
+.lib-heat__cell { stroke: var(--lib-heat-cell-line, var(--lib-line, #e4e6ea)); stroke-width: var(--lib-heat-cell-line-w, 0); }
+.lib-heat__legend { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.lib-heat__legend-bar { flex: 1; max-width: 220px; height: 8px; border-radius: 2px; }
+.lib-heat__legend-label { font-size: 11px; font-family: var(--lib-chart-axis-font, inherit); color: var(--lib-muted, #6b7a89); }
+
+.lib-chart__empty {
+  color: var(--lib-chart-empty-ink, var(--lib-muted, #9aa0a8));
+  font-size: var(--lib-chart-empty-size, inherit);
+  font-family: var(--lib-font, system-ui, sans-serif);
+}
+
+.lib-chart__legend {
+  display: flex; flex-wrap: wrap; gap: var(--lib-chart-legend-gap, 14px); margin-top: 6px;
+  font-size: 12px; color: var(--lib-muted, #6b7a89);
+}
+.lib-chart__legend--top { margin: 0 0 8px; }
+.lib-chart__legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.lib-chart__swatch { width: 12px; height: 12px; display: inline-block; border: var(--lib-swatch-border, 0) solid var(--lib-line, #e4e6ea); }
+.lib-chart__swatch--line {
+  height: var(--lib-swatch-line-h, 3px);
+  border: var(--lib-swatch-line-border, none);
+}
+
+/* Horizontal bar list */
+.lib-barlist { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; font-family: var(--lib-font, system-ui, sans-serif); }
+.lib-barlist__row {
+  display: grid;
+  grid-template-columns: var(--lib-barlist-cols, minmax(72px, 30%) 1fr auto);
+  align-items: center; gap: 8px;
+}
+.lib-barlist__label {
+  font-size: 13px; color: var(--lib-ink, #1f2a37);
+  font-family: var(--lib-barlist-label-font, inherit);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lib-barlist__track {
+  display: block;
+  height: var(--lib-bar-h, 10px);
+  background: var(--lib-track, #eef1f4);
+  border: var(--lib-bar-border-w, 0) solid var(--lib-line, #e4e6ea);
+  box-shadow: var(--lib-bar-shadow, none);
+  border-radius: var(--lib-bar-radius, 3px);
+  overflow: hidden;
+}
+.lib-barlist__fill { display: block; height: 100%; min-width: 2px; border-radius: inherit; }
+.lib-barlist__value {
+  font-size: var(--lib-barlist-value-size, 13px); text-align: right;
+  color: var(--lib-barlist-value-ink, var(--lib-muted, #6b7a89));
+  min-width: 28px;
+}
+
+/* Stacked variant: label + value on top, full-width track underneath
+   (shadowprecision CountBars layout). */
+.lib-barlist--stacked .lib-barlist__row { display: block; }
+.lib-barlist--stacked .lib-barlist__head {
+  display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 3px;
+}
+.lib-barlist--stacked .lib-barlist__label { max-width: 80%; }
+.lib-barlist--stacked .lib-barlist__value { min-width: 0; }
+
+/* Scatter plot */
+.lib-scatter__point {
+  stroke: var(--lib-scatter-point-stroke, var(--lib-surface, #fff));
+  stroke-width: var(--lib-scatter-point-stroke-w, 1.5px);
+  opacity: var(--lib-scatter-point-opacity, 0.95);
+}
+.lib-scatter__point--hollow { stroke-width: var(--lib-scatter-hollow-stroke-w, 2px); }
+.lib-scatter__link {
+  stroke-width: var(--lib-scatter-link-w, 1.25px);
+  stroke-dasharray: var(--lib-scatter-link-dash, 3 3);
+  opacity: var(--lib-scatter-link-opacity, 0.6);
+  fill: none;
+}
+.lib-scatter__label {
+  font-size: var(--lib-scatter-label-size, 11px);
+  font-family: var(--lib-chart-axis-font, inherit);
+  fill: var(--lib-scatter-label-ink, var(--lib-ink, #1f2a37));
+}
+.lib-scatter__title { font-size: var(--lib-scatter-title-size, 11px); }
+
+/* Column (vertical bar) chart */
+.lib-columns__hit { fill: transparent; }
+.lib-columns__bar { opacity: var(--lib-columns-bar-opacity, 0.92); transition: opacity .12s; }
+.lib-columns__col.is-active .lib-columns__bar { opacity: 1; }
+.lib-columns__col.is-active .lib-columns__hit { fill: var(--lib-columns-hover-bg, rgba(127, 127, 127, .08)); }
+.lib-columns--interactive .lib-columns__col { cursor: pointer; }
+.lib-columns__col:focus { outline: none; }
+.lib-columns__col:focus-visible .lib-columns__hit {
+  stroke: var(--lib-accent, #0969da); stroke-width: 2px;
+}
+.lib-columns__label { font-size: var(--lib-columns-label-size, 11px); }
+.lib-columns__col.is-active .lib-columns__label { fill: var(--lib-ink, #1f2a37); }
+.lib-columns__value {
+  font-size: var(--lib-columns-value-size, 10.5px);
+  font-family: var(--lib-columns-value-font, var(--lib-chart-axis-font, inherit));
+  fill: var(--lib-columns-value-ink, var(--lib-muted, #6b7a89));
+}
+.lib-columns__hatch { pointer-events: none; }
+.lib-columns__hatch-line {
+  stroke: var(--lib-columns-hatch, rgba(255, 255, 255, .6));
+  stroke-width: var(--lib-columns-hatch-width, 2px);
+}
+/* A later value (`next`): gain = hatched segment above, loss = hatched band inside. */
+.lib-columns__next { pointer-events: none; }
+.lib-columns__next--gain .lib-columns__next-fill { fill: var(--lib-columns-gain, rgba(139, 92, 246, .28)); }
+.lib-columns__gain-line {
+  stroke: var(--lib-columns-gain-hatch, #8b5cf6);
+  stroke-width: var(--lib-columns-gain-hatch-width, 2px);
+}
+.lib-columns__next--loss .lib-columns__next-fill { fill: var(--lib-columns-loss, rgba(220, 38, 38, .22)); }
+.lib-columns__loss-line {
+  stroke: var(--lib-columns-loss-hatch, #dc2626);
+  stroke-width: var(--lib-columns-loss-hatch-width, 2px);
+}
+.lib-columns__value--gain { fill: var(--lib-columns-gain-ink, var(--lib-columns-gain-hatch, #7c3aed)); font-weight: 600; }
+.lib-columns__value--loss { fill: var(--lib-columns-loss-ink, #dc2626); font-weight: 600; }
+.lib-columns__note {
+  font-size: var(--lib-columns-note-size, 11px);
+  font-weight: var(--lib-columns-note-weight, 600);
+  fill: var(--lib-columns-note-ink, var(--lib-ink, #1f2a37));
+}
+.lib-columns__footnotes { margin-top: 6px; }
+.lib-columns__footnote {
+  margin: 0;
+  font-size: var(--lib-columns-note-size, 11px);
+  font-weight: var(--lib-columns-note-weight, 600);
+  color: var(--lib-columns-note-ink, var(--lib-ink, #1f2a37));
+}
+.lib-columns__baseline { stroke: var(--lib-columns-baseline, var(--lib-muted, #9aa0a8)); stroke-width: 1px; }
+.lib-columns__title { font-size: var(--lib-columns-title-size, 11px); }
+.lib-columns__tip {
+  z-index: 5; min-width: 120px; max-width: 240px;
+  padding: var(--lib-tip-pad, 8px 10px);
+  background: var(--lib-tip-bg, var(--lib-surface, #fff));
+  color: var(--lib-tip-ink, var(--lib-ink, #1f2a37));
+  border: 1px solid var(--lib-tip-line, var(--lib-line, #e4e6ea));
+  border-radius: var(--lib-tip-radius, 8px);
+  box-shadow: var(--lib-tip-shadow, 0 6px 18px rgba(0, 0, 0, .14));
+  font-size: 12px; line-height: 1.35; white-space: nowrap;
+}
+.lib-columns__tip-head { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.lib-columns__tip-swatch { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
+.lib-columns__tip-sub { color: var(--lib-muted, #6b7a89); }
+.lib-columns__tip-value { margin-top: 3px; font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* Stat cards */
+.lib-stat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--lib-stat-min, 120px), 1fr)); gap: var(--lib-stat-gap, 10px); }
+.lib-stat-card {
+  text-align: var(--lib-stat-align, center); padding: var(--lib-stat-pad, 12px);
+  background: var(--lib-surface, #fff);
+  border: var(--lib-border-w, 1px) solid var(--lib-line, #e4e6ea);
+  border-radius: var(--lib-radius, 8px);
+  box-shadow: var(--lib-shadow, none);
+  font-family: var(--lib-font, system-ui, sans-serif);
+}
+.lib-stat-card__value {
+  font-size: var(--lib-stat-value-size, 22px); font-weight: var(--lib-stat-value-weight, 700);
+  line-height: var(--lib-stat-value-line-height, normal);
+  color: var(--lib-stat-value-ink, var(--lib-accent, #1d6fb8));
+  font-family: var(--lib-font-display, inherit);
+  text-shadow: var(--lib-stat-value-shadow, none);
+}
+.lib-stat-card__label {
+  font-family: var(--lib-stat-label-font, inherit);
+  font-size: var(--lib-stat-label-size, 12px); margin-top: var(--lib-stat-label-gap, 6px);
+  letter-spacing: var(--lib-stat-label-tracking, normal); text-transform: var(--lib-stat-label-transform, none);
+  color: var(--lib-muted, #6b7a89);
+}
+
+/* ---- Treemap (canvas) ---- */
+.lib-treemap {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+  background: var(--lib-treemap-bg, #101011);
+  border: 1px solid var(--lib-line, #1e1e20);
+  border-radius: var(--lib-radius, 4px);
+  overflow: hidden;
+}
+.lib-treemap__canvas { display: block; width: 100%; cursor: crosshair; }
+
+/* ---- ChartBuilder (tabular result → chart) ---- */
+.lib-cb-panel { display: grid; gap: 10px; }
+.lib-cb-controls { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.lib-cb-ctl { display: grid; gap: 4px; }
+.lib-cb-ctl > span {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: var(--lib-tracking-caps, .08em);
+  color: var(--lib-muted, #6b7a89); font-weight: 600;
+}
+.lib-cb-input {
+  width: 92px; padding: 6px 8px;
+  background: var(--lib-surface, #fff); color: var(--lib-ink, #1e1e20);
+  border: 1px solid var(--lib-line, #d0d3d9); border-radius: var(--lib-radius, 4px);
+  font-family: var(--lib-font, system-ui, sans-serif); font-size: var(--lib-control-font-size, 13px);
+}
+.lib-cb-chart { overflow-x: auto; }
+
+/* MiniChart — a tiny chart with no axes, for tile and card faces. */
+.lib-mini { display: block; width: 100%; height: 100%; overflow: visible; }
+.lib-mini__mark { opacity: var(--lib-mini-opacity, 1); }
+.lib-mini__dot { stroke: var(--lib-mini-dot-stroke, rgba(255, 255, 255, .85)); stroke-width: var(--lib-mini-dot-stroke-w, 1.2); }
+.lib-mini__base { stroke: var(--lib-mini-base, currentColor); stroke-opacity: .35; stroke-width: 1; }
+
+/* MiniChart grow-in (animate prop). Each mark starts after the one before it. */
+.lib-mini--animate .lib-mini__mark {
+  transform-box: fill-box;
+  animation: lib-mini-grow-y var(--lib-mini-duration, .7s) cubic-bezier(.2, .8, .2, 1) backwards;
+  animation-delay: calc(var(--lib-mini-delay, 0ms) + var(--lib-mini-i, 0) * var(--lib-mini-step, 35ms));
+}
+.lib-mini--animate.lib-mini--columns .lib-mini__mark { transform-origin: 50% 100%; }
+.lib-mini--animate.lib-mini--bars .lib-mini__mark { transform-origin: 0 50%; animation-name: lib-mini-grow-x; }
+.lib-mini--animate.lib-mini--dots .lib-mini__mark { transform-origin: 50% 50%; animation-name: lib-mini-pop; }
+@keyframes lib-mini-grow-y { from { transform: scaleY(0); } }
+@keyframes lib-mini-grow-x { from { transform: scaleX(0); } }
+@keyframes lib-mini-pop { from { transform: scale(0); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lib-mini--animate .lib-mini__mark { animation: none; } }

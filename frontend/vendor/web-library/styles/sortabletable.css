@@ -1,0 +1,123 @@
+/* SortableTable (lib-table) — a table its headings order.
+   Every value reads a --lib-* token so apps restyle without forking the component. */
+
+.lib-table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* A board that hands the table a fixed box wants the rows to share it; a page that lets
+     the table set its own height wants each row at its natural size. Row growth is the one
+     switch between those, so both are the same component. */
+  height: var(--lib-table-height, auto);
+  font-size: var(--lib-table-font-size, 13px);
+  color: var(--lib-table-ink, var(--lib-ink-2, #4a5560));
+}
+
+.lib-table__head,
+.lib-table__row {
+  display: grid;
+  gap: var(--lib-table-gap, 10px);
+  align-items: center;
+}
+
+.lib-table__head {
+  flex: 0 0 auto;
+  padding-bottom: var(--lib-table-head-gap, 4px);
+  margin-bottom: var(--lib-table-head-gap, 4px);
+  border-bottom: var(--lib-table-head-rule, 1px solid var(--lib-line, #d8dee4));
+}
+
+.lib-table__th { min-width: 0; }
+.lib-table__th--right { text-align: right; }
+
+.lib-table__label {
+  font-family: var(--lib-table-head-font, inherit);
+  font-size: var(--lib-table-head-size, 11px);
+  font-weight: var(--lib-table-head-weight, 600);
+  text-transform: var(--lib-table-head-transform, uppercase);
+  letter-spacing: var(--lib-table-head-tracking, .06em);
+  color: var(--lib-table-head-ink, var(--lib-ink-3, #6b7683));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The heading is a button so it reaches the keyboard and announces itself as one; it is
+   drawn as the heading, not as a control. */
+.lib-table__sort {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--lib-table-caret-gap, 4px);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.lib-table__th--right .lib-table__sort { float: right; }
+.lib-table__sort:hover .lib-table__label { color: var(--lib-table-head-ink-hover, var(--lib-accent, #0969da)); }
+.lib-table__sort:focus-visible {
+  outline: 2px solid var(--lib-accent, #0969da);
+  outline-offset: 2px;
+}
+
+.lib-table__caret {
+  flex: 0 0 auto;
+  font-size: var(--lib-table-caret-size, 8px);
+  line-height: 1;
+  /* Present on every sortable heading and only inked on the active one, so nothing moves
+     sideways when the reader changes column. */
+  color: var(--lib-table-caret-ink, transparent);
+}
+.lib-table__th--sorted .lib-table__caret { color: var(--lib-table-caret-ink-active, var(--lib-accent, #0969da)); }
+.lib-table__th--sorted .lib-table__label { color: var(--lib-table-head-ink-active, var(--lib-ink, #1f2a37)); }
+
+.lib-table__body {
+  display: flex;
+  flex-direction: column;
+  /* Takes the height left over by the heading, so rows told to grow have something to
+     grow into. Without it the body is only as tall as its content and the rows bunch at
+     the top of a fixed box. */
+  flex: 1 1 auto;
+  gap: var(--lib-table-row-gap, 0);
+  min-height: 0;
+  overflow: var(--lib-table-body-overflow, auto);
+}
+
+.lib-table__row {
+  flex: var(--lib-table-row-grow, 0 0 auto);
+  /* Rows share a fixed box only down to the point where they stay readable; past that the
+     body scrolls instead of squeezing them into slivers. */
+  min-height: var(--lib-table-row-min, 0);
+  overflow: hidden;
+  padding: var(--lib-table-row-pad, 0);
+  border-bottom: var(--lib-table-row-rule, 0);
+}
+.lib-table__row--interactive { cursor: pointer; }
+/* --lib-table-row-filter-hover: a filter on the hovered row, e.g. invert(1) with the page color as
+   --lib-table-row-bg-hover to show the row in negative. The hover look also wins over the selected look. */
+.lib-table__row--interactive:hover,
+.lib-table__row--interactive.is-selected:hover {
+  background: var(--lib-table-row-bg-hover, var(--lib-bg-2, #f4f6f8));
+  filter: var(--lib-table-row-filter-hover, none);
+}
+.lib-table__row--interactive:focus-visible { outline: var(--lib-focus-w, 2px) solid var(--lib-focus, var(--lib-accent, #0969da)); outline-offset: calc(-1 * var(--lib-focus-w, 2px)); }
+.lib-table__row.is-selected { background: var(--lib-table-row-bg-selected, var(--lib-accent-tint, #eef4fb)); box-shadow: var(--lib-table-row-selected-mark, inset 2px 0 0 var(--lib-accent, #0969da)); }
+
+.lib-table__cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-table__cell--right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-table__empty {
+  padding: var(--lib-table-empty-pad, 12px 0);
+  color: var(--lib-ink-3, #6b7683);
+}

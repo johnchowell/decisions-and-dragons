@@ -1,0 +1,845 @@
+/* MarkdownEditor — a painted <pre> for every block, with a transparent <textarea> laid over the
+   block that holds the caret. Pairs with src/ui/MarkdownEditor.tsx and src/ui/MarkdownToolbar.tsx.
+
+   THE METRIC-NEUTRALITY CONTRACT — the one thing this file exists to keep.
+
+   The caret the writer sees belongs to the textarea; the text they see belongs to the pre under
+   it. The two agree only while they lay text out identically, so:
+
+   1. ONE rule sets every metric for BOTH layers (font, size, weight, line-height, letter-spacing,
+      padding, text-indent, tab-size, wrapping). Anything that differs per block kind — a bigger
+      heading, a mono code block, a list's hanging indent — is set as an --mde-* variable ON THE
+      BLOCK, which both layers read through that one rule. Never give .lib-mde__paint or
+      .lib-mde__area a font, padding or indent of its own: a variant then changes both layers or
+      neither, and it is structurally impossible to give one a box the other has not got.
+
+   2. THE BLOCK WRAPPER HAS NO PADDING AND NO BORDER, EVER. The pre sits in the wrapper's content
+      box and the textarea is `inset: 0` against its padding box, so a padding or border on the
+      wrapper would offset one layer and not the other. Indentation is --mde-pad-left on both
+      layers; decoration (the quote rule, the raw band's label, the horizontal rule, list bullets)
+      is absolutely positioned and holds no layout text, so it adds no advance width. A margin on
+      the wrapper is safe — it is outside both boxes and moves them together.
+
+   3. INLINE DECORATION IS LIMITED TO THE PROPERTIES MEASURED AT EXACTLY 0.00px ADVANCE-WIDTH
+      DELTA on Chromium 149, WebKit 26.5 and Firefox 151 (tools/md-metrics.mjs): color,
+      background-color, opacity, underline, line-through, text-shadow, -webkit-text-stroke and
+      border-bottom. font-weight is NOT one of them in a proportional face (+13.9 to +23.6px sans,
+      +50.4px serif over 56 characters), which is why inline bold is faux here — a text-shadow —
+      and becomes real weight only under .is-real, set when the component's runtime probe measured
+      no change for the font the app actually themed this with. Never add font-family, font-size,
+      font-weight, letter-spacing, word-spacing, padding, margin or transform to an inline run.
+
+   Block-level size and weight ARE safe, because the kind class goes on both layers: that is what
+   lets headings be bigger (measured, 480/480 block-style pairs).
+
+   Markers in the block holding the caret are SHOWN, dimmed, because that block's painted text has
+   to hold the same bytes as the textarea over it. Elsewhere they are removed, so ordinary reading
+   has no gaps. To hide them in the live block too, set --lib-mde-mark-ink: transparent; they then
+   keep the width the textarea believes they have, which is the price of never moving the caret.
+   A theme that does that must also set --lib-mde-live-orn: visible, or the live row of a list is
+   left with nothing in its gutter at all: see the ornaments section. */
+
+.lib-mde {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-family: var(--lib-mde-font, var(--lib-font, system-ui, -apple-system, "Segoe UI", sans-serif));
+  font-size: var(--lib-mde-font-size, 16px);
+  line-height: var(--lib-mde-line-height, 1.6);
+  color: var(--lib-mde-ink, var(--lib-ink, #1f2a37));
+  background: var(--lib-mde-bg, var(--lib-surface, #fff));
+  border: var(--lib-border-w, 1px) solid var(--lib-line, #d0d3d9);
+  border-radius: var(--lib-radius, 8px);
+}
+
+/* ---------------------------------------------------------------- the header */
+
+.lib-mde__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--lib-mde-bar-gap, 2px);
+  /* THE STRIP WRAPS, and that is a measurement rather than a preference.
+
+     It was one row that scrolled sideways, and the argument for that was a phone: one row to swipe
+     costs no vertical space. At the width an app really hands the header, that argument did not
+     survive. tabletopdlc mounts the editor in its battle notes column — `1fr 340px` in
+     pages/BattleBoard.tsx, less the panel's 3px border and 10px padding and the editor's own 3px
+     border, so the strip is given about 314px — and in that app's theme the 16 default controls
+     need 782px of it. Measured, Chromium 149:
+
+       app theme  314px (the notes column)    4 of 16 controls inside the strip, 468px past its edge
+       app theme  360px (a phone)             5 of 16
+       app theme  760px (a desktop pane)     15 of 16 — the markdown switch is STILL off the end
+       default    314px                       6 of 16
+
+     And nothing said the strip scrolled: a touch device draws no scrollbar at all, and
+     `scrollbar-width: thin` paints nothing until a pointer is over it. So those controls were not
+     awkward to reach, they were invisible — the markdown switch among them, which is the last
+     control in the default order and the one control the owner's requirement names outright ("the
+     user should be able to switch between this and markdown whenever").
+
+     Wrapping beat the two other answers because it is the only one that puts every control on
+     screen. An overflow menu hides the same controls behind a second popup and still has to choose
+     which ones — and a switch inside a menu is a switch the writer has to go looking for. A
+     priority order that keeps the switch fixes exactly one control and leaves ten behind the same
+     silent edge. What wrapping costs is height — three rows at 314px in the app theme, about 110px
+     — so tools/md-layout.mjs measures every control's box against the strip's own at 314 and 360px
+     in all three engines AND holds the header to four rows and 160px, because a header that eats
+     the writing pane has not answered the question either. A divider can land at the start of a
+     wrapped row; that is the visible price of the same decision. */
+  flex-wrap: wrap;
+  row-gap: var(--lib-mde-bar-row-gap, 4px);
+  /* The last resort, for a box narrower than a single control: the style trigger holds a word, so
+     it has a floor of about 7em that no amount of wrapping can get under. */
+  overflow-x: auto;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+  padding: var(--lib-mde-bar-pad, 6px 8px);
+  background: var(--lib-mde-bar-bg, var(--lib-bg-2, #f4f6f8));
+  border-bottom: var(--lib-border-w, 1px) solid var(--lib-line, #d0d3d9);
+  border-radius: var(--lib-radius, 8px) var(--lib-radius, 8px) 0 0;
+}
+
+.lib-mde__tool {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--lib-mde-tool-size, 30px);
+  height: var(--lib-mde-tool-size, 30px);
+  padding: 0;
+  border: var(--lib-border-w, 1px) solid transparent;
+  border-radius: var(--lib-mde-tool-radius, 6px);
+  background: transparent;
+  color: var(--lib-mde-tool-ink, var(--lib-muted, #6b7a89));
+  cursor: pointer;
+}
+
+.lib-mde__tool:hover:not(:disabled) {
+  background: var(--lib-mde-tool-hover-bg, rgba(0, 0, 0, .06));
+  color: var(--lib-mde-tool-hover-ink, var(--lib-ink, #1f2a37));
+}
+
+.lib-mde__tool:focus-visible {
+  outline: 2px solid var(--lib-accent, #1d6fb8);
+  outline-offset: 1px;
+}
+
+.lib-mde__tool.is-on {
+  background: var(--lib-mde-tool-on-bg, var(--lib-accent, #1d6fb8));
+  border-color: var(--lib-mde-tool-on-border, var(--lib-accent-strong, #155a95));
+  color: var(--lib-mde-tool-on-ink, var(--lib-accent-contrast, #fff));
+}
+
+.lib-mde__tool:disabled {
+  opacity: var(--lib-mde-tool-off-opacity, .4);
+  cursor: default;
+}
+
+.lib-mde__sep {
+  flex: none;
+  width: var(--lib-border-w, 1px);
+  height: var(--lib-mde-sep-height, 18px);
+  margin: 0 var(--lib-mde-sep-gap, 5px);
+  background: var(--lib-line, #d0d3d9);
+}
+
+/* WHY THE CONTROLS ARE DARK. A header with every writing control refused and nothing to say why is
+   a broken header as far as the writer can tell, and one of the two bands that refuses them says
+   nothing about itself on the document either: a raw band carries its own .lib-mde__band label
+   (table, html, front matter), and a CODE block carries no label at all. Four spaces of indent is
+   how a DM indents a read-aloud line, it is an indented code block to every markdown reader there
+   is, and the answer to typing one used to be thirteen controls going dark at once with no word
+   anywhere on the screen.
+
+   It is text and not a button on purpose: it states a fact about where the caret is, there is
+   nothing to press, and it must not take a tab stop in a strip whose whole keyboard model is one
+   roving stop over the controls. It costs width, so it is sized like the band label rather than
+   like the strip, and tools/md-layout.mjs measures the strip's rows and height at 314px with it
+   showing. */
+.lib-mde__why {
+  flex: none;
+  padding: 0 var(--lib-mde-why-pad, 2px);
+  font-family: var(--lib-mde-font, var(--lib-font, system-ui, sans-serif));
+  font-size: var(--lib-mde-why-size, var(--lib-mde-band-size, 10px));
+  line-height: 1.4;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--lib-mde-why-ink, var(--lib-mde-band-ink, var(--lib-muted, #6b7a89)));
+}
+
+/* ---------------------------------------------------------------- the block-style menu
+
+   The only route to a heading in the default header — and it shipped with no rules at all. Every
+   class in this section was emitted by MarkdownToolbar.tsx and defined nowhere in the workspace.
+
+   AN UNSTYLED CLASS IS NOT A NEUTRAL ONE. With no rule, the menu took the browser's own layout,
+   `position: static`, which made it an ordinary flex item of the strip above: it stood in the row
+   of buttons instead of over the document, the inline `left`/`top` the component computes from the
+   trigger's getBoundingClientRect() addressed nothing (measured: asked for x=12 y=140, landed 586px
+   across and 129.5px above it), the entries were 21px targets, and in the tabletopdlc theme opening
+   it grew the header under the writer's hands. tools/md-layout.mjs renders the menu and measures
+   every one of those facts in all three engines and in the app theme; tools/md-fidelity.mjs now
+   refuses any class this sheet has no rule for, which is the check that would have caught it.
+
+   NOTHING HERE IS UNDER THE CARET, so the metric contract at the top of this file does not reach
+   this section. The trigger and the menu are ordinary chrome with no transparent textarea laid over
+   them, so padding, weight and size are free here in a way they never are on a painted block. */
+
+.lib-mde__tool--style {
+  /* It holds a word, so it cannot be the icon square every other control is. */
+  width: auto;
+  min-width: var(--lib-mde-style-min, 6.5em);
+  max-width: var(--lib-mde-style-max, 11em);
+  gap: var(--lib-mde-style-gap, 6px);
+  padding: 0 var(--lib-mde-style-pad, 8px);
+  font: inherit;
+  font-size: var(--lib-mde-style-size, .875em);
+  text-align: left;
+  text-transform: none;
+  justify-content: space-between;
+}
+
+.lib-mde__style-name {
+  /* min-width:0 or a long style name cannot shrink inside the flex button and would push the caret
+     out of it instead of ellipsing. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* "There is a menu behind this." A border triangle, so it needs no glyph, no icon and no webfont. */
+.lib-mde__caret {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: var(--lib-mde-style-caret, 4px) solid transparent;
+  border-right: var(--lib-mde-style-caret, 4px) solid transparent;
+  border-top: var(--lib-mde-style-caret, 4px) solid currentColor;
+}
+
+.lib-mde__menu {
+  /* FIXED, AND THAT IS LOAD-BEARING. The component measures the trigger with
+     getBoundingClientRect() and writes those VIEWPORT coordinates as inline left/top; under any
+     other position value they are dead code and the menu falls back into the strip. It is also why
+     the component closes the menu on scroll and on resize rather than trying to follow its button.
+     (A transform, filter, backdrop-filter, contain or will-change on ANY ancestor makes that
+     ancestor the containing block instead of the viewport and would break this. An app can do that
+     to itself; it is the reason the placement is measured afresh every time the menu opens rather
+     than cached.) */
+  position: fixed;
+  z-index: var(--lib-mde-menu-z, 40);
+  min-width: var(--lib-mde-menu-min, 11em);
+  /* Seven entries must never run off a short viewport: the component already flips the menu above
+     the trigger when it will not fit below, and this is what happens when neither side fits. */
+  max-height: var(--lib-mde-menu-max-h, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--lib-mde-menu-pad, 4px);
+  background: var(--lib-mde-menu-bg, var(--lib-surface, #fff));
+  color: var(--lib-mde-menu-ink, var(--lib-ink, #1f2a37));
+  border: var(--lib-border-w, 1px) solid var(--lib-line, #d0d3d9);
+  border-radius: var(--lib-mde-menu-radius, var(--lib-radius, 8px));
+  box-shadow: var(--lib-mde-menu-shadow, var(--lib-shadow, 0 8px 24px rgba(0, 0, 0, .18)));
+  font-size: var(--lib-mde-font-size, 16px);
+}
+
+.lib-mde__opt {
+  display: block;
+  width: 100%;
+  /* The row, not the glyph, is the target: 24px is the WCAG 2.2 minimum and md-layout presses it. */
+  min-height: var(--lib-mde-opt-min-h, 28px);
+  margin: 0;
+  padding: var(--lib-mde-opt-pad, 4px 10px);
+  border: 0;
+  border-radius: var(--lib-mde-opt-radius, var(--lib-mde-tool-radius, 6px));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+  cursor: pointer;
+  /* THE DEFENCE, and it is the same argument the shared metric rule makes further down this file
+     for the two text layers: an app that styles the BARE element lands its own face on these.
+     tabletopdlc's pixel.css gives every `button` uppercase text, 10px/14px padding, a 4px hard
+     shadow and a 3px press-down travel — seven of those stacked in a list is not a menu, it is a
+     pile of buttons. Every app would meet this, so it is stated once, here, rather than re-stated
+     in each theme. */
+  box-shadow: none;
+}
+
+.lib-mde__opt:active { transform: none; }
+
+.lib-mde__opt:hover {
+  background: var(--lib-mde-tool-hover-bg, rgba(0, 0, 0, .06));
+  color: var(--lib-mde-tool-hover-ink, var(--lib-ink, #1f2a37));
+}
+
+.lib-mde__opt:focus-visible {
+  outline: 2px solid var(--lib-accent, #1d6fb8);
+  outline-offset: -2px;
+}
+
+/* The style the caret is already in. This MARKS where the writer is; it does not offer to undo it.
+   Picking it again is a no-op — see markdownStyleChoice in MarkdownToolbar.tsx — because a style
+   menu is a choice, not a switch. */
+.lib-mde__opt.is-on {
+  background: var(--lib-mde-tool-on-bg, var(--lib-accent, #1d6fb8));
+  color: var(--lib-mde-tool-on-ink, var(--lib-accent-contrast, #fff));
+}
+
+/* Each entry is drawn in the style it sets, the way a word processor's style list is: that is what
+   makes one menu quicker to read than seven near-identical H-buttons. These sizes are free — this
+   is chrome, and no textarea is laid over it. They must come after .lib-mde__opt, which sets
+   `font: inherit` at the same specificity. */
+.lib-mde__opt--paragraph { font-size: 1em; }
+.lib-mde__opt--h1 { font-size: 1.5em; font-weight: 700; }
+.lib-mde__opt--h2 { font-size: 1.3em; font-weight: 700; }
+.lib-mde__opt--h3 { font-size: 1.15em; font-weight: 700; }
+.lib-mde__opt--h4 { font-size: 1.05em; font-weight: 700; }
+.lib-mde__opt--h5 { font-size: 1em; font-weight: 700; }
+.lib-mde__opt--h6 {
+  font-size: 1em;
+  font-weight: 700;
+  color: var(--lib-mde-h6-ink, var(--lib-muted, #6b7a89));
+}
+
+/* ---------------------------------------------------------------- the document */
+
+.lib-mde__doc {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--lib-mde-doc-pad, 14px 16px);
+}
+
+.lib-mde__doc--source {
+  padding: 0;
+  display: flex;
+}
+
+/* The CodeEditor mounted by the markdown view. It is `lib-mde__source` and NOT `lib-mde__code`:
+   that name already belongs to the painted inline-code run further down this file, and a class
+   worn by both an inline run and a whole editor root gets the run's tinted background and 3px
+   corners painted over the source editor. Two things, two names. */
+.lib-mde__doc--source .lib-mde__source {
+  flex: 1 1 auto;
+  border: 0;
+  border-radius: 0 0 var(--lib-radius, 8px) var(--lib-radius, 8px);
+}
+
+/* No padding and no border here — see rule 2 of the contract at the top of this file. */
+.lib-mde__block {
+  position: relative;
+  margin: 0;
+}
+
+/* THE shared rule: every metric that decides where a glyph lands, for both layers at once. */
+.lib-mde__paint,
+.lib-mde__area {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0 0 0 var(--mde-pad-left, 0);
+  text-indent: var(--mde-indent, 0);
+  font-family: var(--mde-font, inherit);
+  font-size: var(--mde-size, 1em);
+  font-weight: var(--mde-weight, inherit);
+  font-style: var(--mde-style, inherit);
+  line-height: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  text-transform: none;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 4;
+  /* The contract defending ITSELF, and the reason this belongs here rather than in an app's theme.
+     Both layers are bare elements — a <pre> and a <textarea> — so a rule as ordinary as
+     `textarea { min-height: 72px; max-height: 420px }` in an app's own sheet lands squarely on one
+     layer and not the other. min-height beats height, so the live block's text box would stand
+     72px tall over a painted line half that, the component would measure two layers of different
+     heights, and it would drop into its degraded state on every block, forever. Every app would
+     meet this, so every app would have to re-state the defence; it is stated once, here. */
+  min-width: 0;
+  max-width: none;
+  min-height: 0;
+  max-height: none;
+}
+
+.lib-mde__paint {
+  position: relative;
+  z-index: 0;
+  color: var(--mde-ink, inherit);
+  pointer-events: auto;
+}
+
+.lib-mde__area {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  height: 100%;
+  overflow: hidden;
+  resize: none;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--lib-mde-caret, var(--lib-ink, #1f2a37));
+  -webkit-text-fill-color: transparent;
+}
+
+.lib-mde__area::selection { background: var(--lib-mde-selection, rgba(90, 140, 220, .32)); }
+.lib-mde__area::-moz-selection { background: var(--lib-mde-selection, rgba(90, 140, 220, .32)); }
+
+/* Relative only, so the ornaments have something to sit against. It moves nothing. */
+.lib-mde__line { position: relative; }
+
+/* ---------------------------------------------------------------- block kinds */
+
+.lib-mde__block--h1 { --mde-size: var(--lib-mde-h1-size, 1.9em); --mde-weight: var(--lib-mde-h1-weight, 700); }
+.lib-mde__block--h2 { --mde-size: var(--lib-mde-h2-size, 1.55em); --mde-weight: var(--lib-mde-h2-weight, 700); }
+.lib-mde__block--h3 { --mde-size: var(--lib-mde-h3-size, 1.3em); --mde-weight: var(--lib-mde-h3-weight, 700); }
+.lib-mde__block--h4 { --mde-size: var(--lib-mde-h4-size, 1.15em); --mde-weight: var(--lib-mde-h4-weight, 700); }
+.lib-mde__block--h5 { --mde-size: var(--lib-mde-h5-size, 1em); --mde-weight: var(--lib-mde-h5-weight, 700); }
+.lib-mde__block--h6 {
+  --mde-size: var(--lib-mde-h6-size, 1em);
+  --mde-weight: var(--lib-mde-h6-weight, 700);
+  --mde-ink: var(--lib-mde-h6-ink, var(--lib-muted, #6b7a89));
+}
+
+/* The bullet or number sits in the gutter the padding makes. In the LIVE block the marker characters
+   themselves are shown, and they are what belongs in that gutter — so the live block gives the gutter
+   up rather than indenting into it. Both layers read the same values, so they stay identical to each
+   other, which is the only parity that has to hold.
+
+   THIS USED TO BE `--mde-indent: calc(-1 * hang)`, and that was wrong for a reason CSS states
+   plainly: `text-indent` indents only a block's FIRST line. Every line of a list block carries its
+   own marker, so every line needed the pull and exactly one line got it. The rows of a list therefore
+   did not line up while the caret was in them. Measured with the library's own defaults and visible
+   markers: row 0's text at x=26.3, row 1's at x=51.9 — a 25.6px step, which is --lib-mde-hang
+   exactly; in tabletopdlc's theme, 39.1 against 83.1, a 44px step, which is its 2.2em hang. Dropping
+   the padding instead moves every line to where row 0 already sat, so the rows line up and the one
+   row that was already right does not move. */
+.lib-mde__block--list {
+  --mde-pad-left: var(--lib-mde-hang, 1.6em);
+  --mde-indent: 0;
+}
+
+.lib-mde__block--list.is-live {
+  --mde-pad-left: 0;
+  --mde-indent: 0;
+}
+
+.lib-mde__block--quote {
+  --mde-pad-left: var(--lib-mde-quote-pad, 1em);
+  --mde-ink: var(--lib-mde-quote-ink, var(--lib-muted, #6b7a89));
+}
+
+.lib-mde__block--quote::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--lib-mde-quote-rule-w, 3px);
+  border-radius: var(--lib-mde-quote-rule-w, 3px);
+  background: var(--lib-mde-quote-rule, var(--lib-line, #d0d3d9));
+}
+
+.lib-mde__block--fence,
+.lib-mde__block--indented-code {
+  --mde-font: var(--lib-font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  --mde-size: var(--lib-mde-code-size, .875em);
+  background: var(--lib-mde-code-bg, var(--lib-code-bg, var(--lib-bg-2, #f4f6f8)));
+  border-radius: var(--lib-mde-code-radius, 6px);
+}
+
+/* The characters of a rule are hidden but its line break is kept, so the line is empty and this
+   draws into it without changing the block's height. */
+.lib-mde__hr {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--lib-mde-rule-w, 1px);
+  background: var(--lib-mde-rule, var(--lib-line, #d0d3d9));
+}
+
+/* The honest residue: what the scanner will not guess at is shown as source, and labelled. */
+.lib-mde__block--raw {
+  background: var(--lib-mde-raw-bg, var(--lib-bg-2, #f4f6f8));
+  border-radius: var(--lib-mde-raw-radius, 6px);
+  --mde-font: var(--lib-font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  --mde-size: var(--lib-mde-raw-size, .875em);
+}
+
+.lib-mde__band {
+  position: absolute;
+  top: 0;
+  right: var(--lib-mde-band-inset, 4px);
+  font-family: var(--lib-mde-font, var(--lib-font, system-ui, sans-serif));
+  font-size: var(--lib-mde-band-size, 10px);
+  line-height: 1.4;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--lib-mde-band-ink, var(--lib-muted, #6b7a89));
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- painted runs */
+
+/* Faux by default: a shadow thickens a glyph without changing its advance width. .is-real is set
+   only when the component measured true weight to be metric-neutral in the font in use. */
+.lib-mde__strong {
+  text-shadow: var(--lib-mde-bold-shadow, .35px 0 0 currentColor, -.35px 0 0 currentColor);
+}
+
+.lib-mde__strong.is-real {
+  font-weight: var(--lib-mde-bold-weight, 700);
+  text-shadow: none;
+}
+
+/* A HEADING THAT IS NOT A HEADING BLOCK: one written inside a quote or a list item, which the
+   scanner paints as its own run because the block around it is a quote or a list and its kind
+   cannot say so. It takes exactly what inline bold takes and for exactly the same reason — a size
+   on one line of a block moves that block's painted text and not the textarea laid over it, so the
+   only weight available here is the faux one, and real weight only under .is-real, which the
+   component sets when its runtime probe measured true weight to cost 0.00px in the font the app
+   themed this with. An app that wants quoted headings to carry the heading ink as well as the
+   weight sets --lib-mde-headline-ink; it is paint, so it is free. */
+.lib-mde__headline {
+  color: var(--lib-mde-headline-ink, inherit);
+  text-shadow: var(--lib-mde-bold-shadow, .35px 0 0 currentColor, -.35px 0 0 currentColor);
+}
+
+.lib-mde__headline.is-real {
+  font-weight: var(--lib-mde-bold-weight, 700);
+  text-shadow: none;
+}
+
+.lib-mde__em { font-style: italic; }
+.lib-mde__strike { text-decoration: line-through; }
+
+/* The painted inline-code run. The markdown view's editor is `lib-mde__source`, not this. */
+.lib-mde__code {
+  background: var(--lib-mde-code-span-bg, rgba(120, 130, 145, .16));
+  border-radius: var(--lib-mde-code-span-radius, 3px);
+  color: var(--lib-mde-code-span-ink, inherit);
+}
+
+.lib-mde__link {
+  color: var(--lib-mde-link-ink, var(--lib-accent, #1d6fb8));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* An image's name, with its brackets hidden: a chip the writer reads instead of syntax. Only
+   paint-only properties, like every other run — no padding and no ::before picture icon, however
+   much one is wanted here. Both would add advance width, and the textarea laid over this text has
+   none, so the caret would drift for the rest of the line. */
+.lib-mde__image {
+  background: var(--lib-mde-image-bg, rgba(120, 130, 145, .16));
+  border-radius: var(--lib-mde-image-radius, 3px);
+  color: var(--lib-mde-image-ink, var(--lib-accent, #1d6fb8));
+  border-bottom: var(--lib-mde-image-underline, 1px dotted currentColor);
+}
+
+/* Markdown the writer is being shown on purpose, in the block holding the caret. */
+.lib-mde__mark { color: var(--lib-mde-mark-ink, var(--lib-muted, #6b7a89)); opacity: var(--lib-mde-mark-opacity, .7); }
+
+/* ---------------------------------------------------------------- ornaments */
+
+/* Absolutely positioned, so they carry no advance width and cannot move a glyph. They ride in the
+   gutter that --lib-mde-hang opens up. */
+.lib-mde__orn {
+  position: absolute;
+  left: calc(-1 * var(--lib-mde-hang, 1.6em));
+  width: calc(var(--lib-mde-hang, 1.6em) - var(--lib-mde-orn-gap, .45em));
+  text-align: right;
+  font-family: var(--lib-mde-font, var(--lib-font, system-ui, sans-serif));
+  font-size: var(--lib-mde-orn-size, .9em);
+  font-weight: 400;
+  font-style: normal;
+  text-indent: 0;
+  color: var(--lib-mde-orn-ink, var(--lib-muted, #6b7a89));
+  user-select: none;
+  pointer-events: none;
+  /* The gutter is ONE line tall and must stay that way. It sits inside the painted layer, so it
+     inherits `overflow-wrap: break-word` from the shared metric rule, and the marker of an ordered
+     list that has reached double figures does not fit the box. Measured in Chromium at this file's
+     own defaults (16px system-ui, --lib-mde-hang 1.6em, --lib-mde-orn-size .9em): "9." occupies
+     23.05px, one line box, while "12." and "100." occupy 46.09px — two — inside a box 16.55px
+     wide. The writer sees the number torn in half across the row below it.
+
+     That this is a painting fault and not a lost caret is luck, not design: the painted layer
+     always carries one appended newline, and that empty line box happens to absorb the overflow of
+     the last row. A theme with a tighter gutter has no such luck — tabletopdlc measured 84px of
+     paint against a 60px text box before it widened --lib-mde-hang — and there the same wrap makes
+     the painted layer taller than its textarea and drops the block into the degraded state. Which
+     is exactly why the rule belongs to the component and not to a theme. */
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+/* THE ORNAMENT IN THE LIVE BLOCK, and the token that is the other half of a transparent marker.
+
+   The block holding the caret shows its own markers, so its `- ` IS the gutter and an ornament
+   drawn beside them says the same thing twice: a bullet next to a hyphen, a checkbox next to
+   `[x]`. Hidden there, therefore — but hidden HERE, in the component's own sheet, behind a token,
+   and not by leaving the ornament out of the markup. A theme that paints the markers transparent
+   (--lib-mde-mark-ink: transparent, which is exactly what tabletopdlc.css does to keep the syntax
+   off the writer's screen) then has nothing in that row: no hyphen, because it is invisible, and
+   no bullet, because the component took it away. The live row of every list silently loses its
+   marker while every other row keeps one. Such a theme sets --lib-mde-live-orn: visible and gets
+   its bullet, number and checkbox back on the line being typed.
+
+   visibility, not display: the ornament is out of flow (rule 2 of the contract), so neither value
+   can move a glyph, and visibility leaves the box measurable to the gate that checks it.
+
+   TWO SELECTORS, ONE TOKEN. The component marks the ornament it draws for the live block `is-live`
+   as well (`ornamentClass` in MarkdownEditor.tsx), so the node carries the fact itself and does not
+   depend on being read through its block — and both spellings have to reach the SAME token, or a
+   theme that sets it would find one of them still hiding the bullet behind a more specific rule. */
+.lib-mde__block.is-live .lib-mde__orn,
+.lib-mde__orn.is-live { visibility: var(--lib-mde-live-orn, hidden); }
+
+/* A number too wide for the gutter grows LEFT, away from the text, instead of overhanging the
+   first character: flex-end overflows the start edge. The bullet keeps the block layout, because
+   its dot is a ::before that centres on the line box. */
+.lib-mde__orn--num {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.lib-mde__orn--bullet::before {
+  content: "";
+  display: inline-block;
+  width: var(--lib-mde-bullet-size, .34em);
+  height: var(--lib-mde-bullet-size, .34em);
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--lib-mde-bullet, currentColor);
+}
+
+/* WHERE A LIVE BLOCK'S ORNAMENTS SIT — EVERY line of it, not just the first. The live list block has
+   no left padding (see above): each of its lines starts at the gutter's edge, because each shows its
+   own marker characters there. An ornament kept at its ordinary `left: -hang` would therefore sit a
+   whole gutter further left, off the edge of the document and clipped by the scroller.
+
+   This selector carried `:first-child` while the rule above indented only the first line, and the two
+   have to move together: with the padding dropped for the whole block, restricting this to the first
+   line would put row 0's bullet in the gutter and throw every other row's off the edge. It costs
+   nothing while --lib-mde-live-orn is hidden, and it is the difference between a bullet and no bullet
+   once a theme shows them. */
+.lib-mde__block--list.is-live .lib-mde__orn { left: 0; }
+
+/* The task box. Two elements wear it: the pressable one on a block being read, and the inert one in
+   the live block's gutter — a span, because that block carries a <textarea> over its whole box, so
+   a button there could be neither clicked nor honestly tabbed to. One box, one set of values, so
+   the square cannot change shape as the caret enters the item. */
+.lib-mde__check,
+.lib-mde__orn--check {
+  width: var(--lib-mde-check-size, .95em);
+  height: var(--lib-mde-check-size, .95em);
+  padding: 0;
+  border: var(--lib-border-w, 1px) solid var(--lib-mde-check-border, var(--lib-line, #d0d3d9));
+  border-radius: var(--lib-mde-check-radius, 3px);
+  background: var(--lib-mde-check-bg, var(--lib-surface, #fff));
+}
+
+/* Only the real one can be pressed; the live one inherits pointer-events: none from .lib-mde__orn. */
+.lib-mde__check {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.lib-mde__check.is-checked,
+.lib-mde__orn--check.is-checked {
+  background: var(--lib-mde-check-on-bg, var(--lib-accent, #1d6fb8));
+  border-color: var(--lib-mde-check-on-bg, var(--lib-accent, #1d6fb8));
+}
+
+.lib-mde__check.is-checked::after,
+.lib-mde__orn--check.is-checked::after {
+  content: "";
+  display: block;
+  width: 28%;
+  height: 58%;
+  margin: -6% auto 0;
+  border: solid var(--lib-mde-check-on-ink, var(--lib-accent-contrast, #fff));
+  border-width: 0 .12em .12em 0;
+  transform: rotate(45deg);
+}
+
+/* WHAT CAN BE PRESSED, as against what is drawn. The box is drawn at text size — about 15px at
+   this file's defaults — which is under the 24px WCAG 2.2 asks for and well under a fingertip. A
+   transparent pad centred on the box grows the target without growing the box, and it cannot move
+   a glyph: the whole ornament is out of flow (rule 2 of the contract), so it carries no advance
+   width whatever size it is. tools/md-layout.mjs measures this pseudo-element and presses its
+   edges in all three engines. */
+.lib-mde__check::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--lib-mde-check-target, 24px);
+  height: var(--lib-mde-check-target, 24px);
+  transform: translate(-50%, -50%);
+}
+
+.lib-mde__check:focus-visible {
+  outline: 2px solid var(--lib-accent, #1d6fb8);
+  outline-offset: 2px;
+}
+
+.lib-mde__placeholder {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--lib-mde-placeholder, var(--lib-muted, #6b7a89));
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ---------------------------------------------------------------- states */
+
+.lib-mde__block.is-caret { background: var(--lib-mde-live-bg, transparent); }
+
+.lib-mde:focus-within { border-color: var(--lib-mde-focus-border, var(--lib-accent, #1d6fb8)); }
+
+/* Ctrl+A marks the WHOLE note. No native selection can span the document — it is one text box per
+   block — so the mark is painted here instead. background-color only: it is one of the properties
+   measured at exactly 0.00px advance-width delta, so marking the note cannot move a glyph out from
+   under the caret. The live block's own native highlight is switched off while the mark is on, or
+   the one block holding the caret would be tinted twice and read as the only selected one. */
+.lib-mde.is-all-selected .lib-mde__paint {
+  background: var(--lib-mde-selection, rgba(90, 140, 220, .32));
+}
+
+.lib-mde.is-all-selected .lib-mde__area::selection { background: transparent; }
+.lib-mde.is-all-selected .lib-mde__area::-moz-selection { background: transparent; }
+
+.lib-mde.is-readonly .lib-mde__area { caret-color: transparent; }
+
+/* The named degraded state: the two layers disagreed about the height of a block, so the caret is
+   no longer where it looks. Show the writer the real text of the textarea rather than a painting
+   that lies about where their caret is.
+
+   SCOPED TO THE BLOCK IT IS ABOUT. The measurement behind it compares one block's textarea with
+   that same block's painted layer, and only the block holding the caret has a textarea — so on the
+   root this selector hid the painted layer of EVERY block, blanking a whole document because one
+   paragraph disagreed. `.lib-mde.is-degraded` stays on the root for the frame and the notice; what
+   is hidden and what is revealed is decided here, per block. */
+.lib-mde__block.is-degraded .lib-mde__paint { visibility: hidden; }
+
+.lib-mde__block.is-degraded .lib-mde__area {
+  color: var(--lib-mde-ink, var(--lib-ink, #1f2a37));
+  -webkit-text-fill-color: currentColor;
+  background: var(--lib-mde-degraded-bg, rgba(200, 120, 0, .08));
+  overflow: auto;
+}
+
+.lib-mde__notice {
+  margin: 0;
+  padding: var(--lib-mde-notice-pad, 6px 12px);
+  font-size: var(--lib-mde-notice-size, 12px);
+  color: var(--lib-mde-notice-ink, var(--lib-warn-ink, #8a5a00));
+  background: var(--lib-mde-notice-bg, var(--lib-warn-bg, rgba(200, 120, 0, .12)));
+  border-top: var(--lib-border-w, 1px) solid var(--lib-line, #d0d3d9);
+}
+
+/* ---------------------------------------------------------------- the picture dialog */
+
+/* A picture needs a name and an address, and a button on its own cannot ask for them — it wrote
+   `![]()` instead, which is syntax and not a picture. The panel is a SIBLING of .lib-mde__doc and
+   never lies over a block, so it adds no advance width to any painted line and cannot move a glyph
+   out from under the caret (rules 2 and 3 of the contract at the top of this file). */
+.lib-mde__dialog {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--lib-mde-dialog-gap, 8px);
+  padding: var(--lib-mde-dialog-pad, 8px 12px);
+  background: var(--lib-mde-dialog-bg, var(--lib-bg-2, #f4f6f8));
+  border-top: var(--lib-border-w, 1px) solid var(--lib-line, #d0d3d9);
+}
+
+.lib-mde__field {
+  display: flex;
+  flex: 1 1 var(--lib-mde-field-w, 12ch);
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--lib-mde-field-size, 12px);
+  color: var(--lib-mde-field-ink, var(--lib-muted, #6b7a89));
+}
+
+.lib-mde__input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--lib-mde-input-pad, 5px 7px);
+  font: inherit;
+  font-size: var(--lib-mde-input-size, 13px);
+  color: var(--lib-mde-ink, var(--lib-ink, #1f2a37));
+  background: var(--lib-mde-input-bg, var(--lib-surface, #fff));
+  border: var(--lib-border-w, 1px) solid var(--lib-line, #d0d3d9);
+  border-radius: var(--lib-mde-tool-radius, 6px);
+}
+
+.lib-mde__input:focus-visible {
+  outline: 2px solid var(--lib-accent, #1d6fb8);
+  outline-offset: 1px;
+}
+
+.lib-mde__dialog-row {
+  display: flex;
+  gap: var(--lib-mde-dialog-gap, 8px);
+}
+
+.lib-mde__btn {
+  padding: var(--lib-mde-btn-pad, 6px 12px);
+  font: inherit;
+  font-size: var(--lib-mde-btn-size, 13px);
+  color: var(--lib-mde-btn-ink, var(--lib-ink, #1f2a37));
+  background: var(--lib-mde-btn-bg, var(--lib-surface, #fff));
+  border: var(--lib-border-w, 1px) solid var(--lib-line, #d0d3d9);
+  border-radius: var(--lib-mde-tool-radius, 6px);
+  cursor: pointer;
+}
+
+.lib-mde__btn.is-primary:not(:disabled) {
+  color: var(--lib-mde-tool-on-ink, var(--lib-accent-contrast, #fff));
+  background: var(--lib-mde-tool-on-bg, var(--lib-accent, #1d6fb8));
+  border-color: var(--lib-mde-tool-on-border, var(--lib-accent-strong, #155a95));
+}
+
+.lib-mde__btn:disabled {
+  opacity: var(--lib-mde-tool-off-opacity, .4);
+  cursor: default;
+}
+
+.lib-mde__btn:focus-visible {
+  outline: 2px solid var(--lib-accent, #1d6fb8);
+  outline-offset: 1px;
+}
+
+/* ---------------------------------------------------------------- markers inside a quote */
+
+/* A quote that holds list items needs the gutter a list block has, or the bullet and the checkbox
+   the scanner asked for are drawn over the quote's own rule. It is one variable, and BOTH layers
+   read it through the one shared metric rule above, so widening it moves the painted text and the
+   textarea over it together. The class is set from the PROJECTION (see blockClass in
+   MarkdownEditor.tsx), which reports the same thing whether the markers are hidden or shown — an
+   indent that appeared as the caret arrived would rewrap the block under the writer. */
+.lib-mde__block--quote.has-gutter {
+  --mde-pad-left: calc(var(--lib-mde-quote-pad, 1em) + var(--lib-mde-hang, 1.6em));
+}

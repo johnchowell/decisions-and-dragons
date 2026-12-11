@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local runtime lore & model weights
+campaign-lore.json
+*.tmp
+models/
+
+# Local ProjectMem & OS files
+.projectmem/
+CLAUDE.md
+.DS_Store
+Thumbs.db
