@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 /** One node of the tree. `edge` labels the edge from the parent (e.g. a bit code). */
 export interface TreeGraphNode {
@@ -34,15 +34,12 @@ export interface TreeGraphProps {
   dimIds?: readonly string[]
   /** 'horizontal' (default): root at the left, depth grows to the right. */
   orientation?: 'horizontal' | 'vertical'
-  /** Space per leaf across the depth axis, px. Default 30. */
+  /** Space between sibling branches across the depth axis, px. Default 30. */
   leafGap?: number
-  /** Space between depth levels, px, added to the widest label. Default 56. */
+  /** Space between depth levels, px. Default 56. */
   levelGap?: number
   /**
-   * Packs leaves into sub-columns (sub-rows when vertical) so a wide, shallow tree
-   * takes about 1/n of the length across (default 1: off). Inner nodes stay in the
-   * first lane; a leaf takes the first lane with room, and a level opens more lanes
-   * only when it must.
+   * Packs leaves into sub-columns (sub-rows when vertical) in legacy mode (default 1: off).
    */
   stagger?: number
   /** Extra class on the lit path, e.g. a tint for a second phase. */
@@ -50,13 +47,23 @@ export interface TreeGraphProps {
   /** Additional directed edges (return loops, cross-branch transitions). */
   extraEdges?: readonly TreeGraphEdge[]
   /**
-   * Enables automatic state-graph layout: edge-label-aware column spacing,
-   * arrowheads, midpoint pill labels, hover focus, return/cross arcs, and
-   * exact bounding-box margins around all nodes and arcs.
+   * Enables automatic state-graph layout: compact subtree packing,
+   * arrowheads, midpoint pill labels, hover focus, smart DAG cross-edges,
+   * and exact bounding-box margins around all nodes and arcs.
    */
   autoLayout?: boolean
-  /** Outer margin (px in SVG units) around the full graph bounding box when autoLayout=true. Default 32. */
+  /** Outer margin (px in SVG units) around the full graph bounding box when autoLayout=true. Default 36. */
   margin?: number
+  /** Minimum node card width in SVG units when autoLayout=true. Default 184. */
+  minNodeWidth?: number
+  /** Maximum node card width in SVG units when autoLayout=true (longer text truncates with tooltip). Default 280. */
+  maxNodeWidth?: number
+  /** Minimum rendered scale (px per SVG unit) so nodes remain legible on large graphs. Enables scrollable viewport if needed. */
+  minScale?: number
+  /** Enables interactive pan/zoom viewport with zoom controls and center-on-active button (autoLayout only). */
+  zoomable?: boolean
+  /** Viewport height in CSS pixels when zoomable or minScale is active. Default 580. */
+  viewportHeight?: number
   onNodeClick?: (node: TreeGraphNode) => void
   onEdgeClick?: (edge: { from: string; to: string; label?: string }) => void
   ariaLabel?: string
@@ -81,8 +88,20 @@ const BOX_H = 26
 const SUB_H = 12
 const LANE_GAP = 32
 
+// Auto-layout card geometry (generous, legible two-line cards)
+const AUTO_CHAR_W = 8.0
+const AUTO_SUB_CHAR_W = 6.3
+const AUTO_PAD_X = 20
+const AUTO_BOX_H_SINGLE = 44
+const AUTO_BOX_H_DUAL = 60
+
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  return `${text.slice(0, Math.max(4, maxChars - 1)).trimEnd()}…`
+}
+
 function pillWidth(text: string): number {
-  return Math.max(40, text.length * 6.1 + 16)
+  return Math.max(44, text.length * 6.2 + 18)
 }
 
 function cubicPoint(
@@ -104,19 +123,20 @@ function sampleCubicBounds(
   x1: number, y1: number,
   x2: number, y2: number,
   x3: number, y3: number,
+  labelT = 0.5,
 ): { minX: number; maxX: number; minY: number; maxY: number; mid: { x: number; y: number } } {
   let minX = Math.min(x0, x3)
   let maxX = Math.max(x0, x3)
   let minY = Math.min(y0, y3)
   let maxY = Math.max(y0, y3)
-  for (let i = 1; i < 12; i++) {
-    const pt = cubicPoint(i / 12, x0, y0, x1, y1, x2, y2, x3, y3)
+  for (let i = 1; i < 14; i++) {
+    const pt = cubicPoint(i / 14, x0, y0, x1, y1, x2, y2, x3, y3)
     if (pt.x < minX) minX = pt.x
     if (pt.x > maxX) maxX = pt.x
     if (pt.y < minY) minY = pt.y
     if (pt.y > maxY) maxY = pt.y
   }
-  const mid = cubicPoint(0.5, x0, y0, x1, y1, x2, y2, x3, y3)
+  const mid = cubicPoint(labelT, x0, y0, x1, y1, x2, y2, x3, y3)
   return { minX, maxX, minY, maxY, mid }
 }
 
@@ -126,6 +146,7 @@ function buildAutoEdge(
   horizontal: boolean,
   isExtra: boolean,
   arcSlot: number,
+  fanOffset: number,
   allBounds: { minY: number; maxY: number; minX: number; maxX: number },
   label?: string,
 ): EdgeGeom {
@@ -135,42 +156,83 @@ function buildAutoEdge(
   const tcy = to.y + to.h / 2
 
   let x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, x3: number, y3: number
+  let labelT = 0.5
 
   if (isExtra) {
-    // Route return & cross-state arcs cleanly outside the outer top/bottom (or left/right) envelope of all nodes
-    const dir = arcSlot % 2 === 0 ? -1 : 1
-    const tier = Math.floor(arcSlot / 2)
-    if (horizontal) {
-      x0 = fcx
-      x3 = tcx
-      y0 = dir < 0 ? from.y : from.y + from.h
-      y3 = dir < 0 ? to.y - 4 : to.y + to.h + 4
-      const clearY = dir < 0
-        ? allBounds.minY - 36 - tier * 34
-        : allBounds.maxY + 36 + tier * 34
-      x1 = x0
-      y1 = clearY
-      x2 = x3
-      y2 = clearY
+    // Check if this is a forward DAG edge (from strictly precedes to along the flow axis).
+    // Forward converging edges curve cleanly through inter-level space instead of cutting across sibling boxes.
+    const isForwardDag = horizontal
+      ? from.x + from.w + 10 < to.x
+      : from.y + from.h + 10 < to.y
+
+    if (isForwardDag) {
+      if (horizontal) {
+        const yOffFrom = Math.max(-from.h * 0.3, Math.min(from.h * 0.3, fanOffset * 10))
+        const yOffTo = Math.max(-to.h * 0.3, Math.min(to.h * 0.3, fanOffset * 10))
+        x0 = from.x + from.w
+        y0 = fcy + yOffFrom
+        x3 = to.x - 6
+        y3 = tcy + yOffTo
+        const dx = Math.max(48, (x3 - x0) * 0.45)
+        x1 = x0 + dx
+        y1 = y0
+        x2 = x3 - dx
+        y2 = y3
+      } else {
+        const xOffFrom = Math.max(-from.w * 0.32, Math.min(from.w * 0.32, fanOffset * 18))
+        const xOffTo = Math.max(-to.w * 0.32, Math.min(to.w * 0.32, fanOffset * 18))
+        x0 = fcx + xOffFrom
+        y0 = from.y + from.h
+        x3 = tcx + xOffTo
+        y3 = to.y - 6
+        const dy = Math.max(42, (y3 - y0) * 0.46)
+        x1 = x0
+        y1 = y0 + dy
+        x2 = x3
+        y2 = y3 - dy
+      }
+      labelT = 0.48 + ((arcSlot % 3) - 1) * 0.1
     } else {
-      y0 = fcy
-      y3 = tcy
-      x0 = dir < 0 ? from.x : from.x + from.w
-      x3 = dir < 0 ? to.x - 4 : to.x + to.w + 4
-      const clearX = dir < 0
-        ? allBounds.minX - 44 - tier * 40
-        : allBounds.maxX + 44 + tier * 40
-      x1 = clearX
-      y1 = y0
-      x2 = clearX
-      y2 = y3
+      // True return / same-rank arc: choose the nearer outer side so lines stay short and clean
+      const tier = Math.floor(arcSlot / 2)
+      if (horizontal) {
+        const midY = (fcy + tcy) / 2
+        const centerY = (allBounds.minY + allBounds.maxY) / 2
+        const dir = midY <= centerY ? -1 : 1
+        x0 = fcx
+        x3 = tcx
+        y0 = dir < 0 ? from.y : from.y + from.h
+        y3 = dir < 0 ? to.y - 5 : to.y + to.h + 5
+        const clearY = dir < 0
+          ? allBounds.minY - 40 - tier * 34
+          : allBounds.maxY + 40 + tier * 34
+        x1 = x0
+        y1 = clearY
+        x2 = x3
+        y2 = clearY
+      } else {
+        const midX = (fcx + tcx) / 2
+        const centerX = (allBounds.minX + allBounds.maxX) / 2
+        const dir = midX <= centerX ? -1 : 1
+        y0 = fcy
+        y3 = tcy
+        x0 = dir < 0 ? from.x : from.x + from.w
+        x3 = dir < 0 ? to.x - 5 : to.x + to.w + 5
+        const clearX = dir < 0
+          ? allBounds.minX - 48 - tier * 38
+          : allBounds.maxX + 48 + tier * 38
+        x1 = clearX
+        y1 = y0
+        x2 = clearX
+        y2 = y3
+      }
     }
   } else if (horizontal) {
     x0 = from.x + from.w
     y0 = fcy
-    x3 = to.x - 5
+    x3 = to.x - 6
     y3 = tcy
-    const ctrl = Math.max(36, (x3 - x0) * 0.48)
+    const ctrl = Math.max(38, (x3 - x0) * 0.48)
     x1 = x0 + ctrl
     y1 = y0
     x2 = x3 - ctrl
@@ -179,17 +241,17 @@ function buildAutoEdge(
     x0 = fcx
     y0 = from.y + from.h
     x3 = tcx
-    y3 = to.y - 5
-    const ctrl = Math.max(30, (y3 - y0) * 0.48)
+    y3 = to.y - 6
+    const ctrl = Math.max(32, (y3 - y0) * 0.48)
     x1 = x0
     y1 = y0 + ctrl
     x2 = x3
     y2 = y3 - ctrl
   }
 
-  const sampled = sampleCubicBounds(x0, y0, x1, y1, x2, y2, x3, y3)
+  const sampled = sampleCubicBounds(x0, y0, x1, y1, x2, y2, x3, y3, labelT)
   const pw = label ? pillWidth(label) / 2 : 0
-  const ph = label ? 11 : 0
+  const ph = label ? 12 : 0
 
   return {
     d: `M${x0},${y0} C${x1},${y1} ${x2},${y2} ${x3},${y3}`,
@@ -203,94 +265,219 @@ function buildAutoEdge(
 }
 
 /**
- * Tree / auto-arranging directed state-graph as SVG with a lit path.
+ * Tree / auto-arranging directed state-graph as SVG with a lit path,
+ * compact subtree packing, smart DAG cross-edges, and optional pan/zoom viewport.
  * Styled by styles/treegraph.css (`lib-treegraph__*`).
  */
 export function TreeGraph({
   root, litIds, activeId, dimIds, orientation = 'horizontal', leafGap = 30, levelGap = 56, stagger = 1,
-  litClassName, extraEdges, autoLayout = false, margin = 32, onNodeClick, onEdgeClick, ariaLabel, className,
+  litClassName, extraEdges, autoLayout = false, margin = 36, minNodeWidth = 184, maxNodeWidth = 280,
+  minScale, zoomable = false, viewportHeight = 580, onNodeClick, onEdgeClick, ariaLabel, className,
 }: TreeGraphProps) {
   const uid = useId().replace(/:/g, '')
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null)
 
+  // Pan/zoom state (active when zoomable || minScale != null in autoLayout mode)
+  const useViewport = autoLayout && (zoomable || minScale != null)
+  const effectiveMinScale = minScale ?? (zoomable ? 0.92 : 0.75)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const [viewportW, setViewportW] = useState(960)
+  const [zoomOverride, setZoomOverride] = useState<number | null>(null)
+  const dragRef = useRef<{ active: boolean; x: number; y: number; sl: number; st: number; moved: boolean }>({
+    active: false, x: 0, y: 0, sl: 0, st: 0, moved: false,
+  })
+  const [isDragging, setIsDragging] = useState(false)
+
+  useEffect(() => {
+    if (!useViewport) return
+    const el = viewportRef.current
+    if (!el) return
+    const measure = () => {
+      if (el.clientWidth > 0) setViewportW(el.clientWidth)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [useViewport])
+
   const layout = useMemo(() => {
     const placed: Placed[] = []
-    let leaves = 0
-    const visit = (node: TreeGraphNode, depth: number, parent?: Placed): Placed => {
+    const horizontal = orientation === 'horizontal'
+
+    if (!autoLayout) {
+      let leaves = 0
+      const visit = (node: TreeGraphNode, depth: number, parent?: Placed): Placed => {
+        const p: Placed = { node, depth, slot: 0, lane: 0, parent }
+        placed.push(p)
+        const kids = (node.children ?? []).map((c) => visit(c, depth + 1, p))
+        p.slot = kids.length ? (kids[0].slot + kids[kids.length - 1].slot) / 2 : leaves++
+        return p
+      }
+      visit(root, 0)
+
+      const width = (n: TreeGraphNode) =>
+        Math.max(n.label.length, (n.sublabel ?? '').length * 0.84, 9) * CHAR_W + 2 * PAD_X
+      const depths = Math.max(...placed.map((p) => p.depth)) + 1
+      const isLeaf = (p: Placed) => !(p.node.children ?? []).length
+      const lanes = Math.max(1, Math.floor(stagger))
+      const levelLanes = Array.from({ length: depths }, () => 1)
+      if (lanes > 1) {
+        for (let d = 0; d < depths; d++) {
+          const taken: number[][] = [[]]
+          const atLevel = placed.filter((p) => p.depth === d)
+          for (const p of atLevel.filter((q) => !isLeaf(q))) taken[0].push(p.slot)
+          for (const p of atLevel.filter(isLeaf).sort((a, b) => a.slot - b.slot)) {
+            let lane = taken.findIndex((ys) => ys.every((y) => Math.abs(y - p.slot) >= lanes))
+            if (lane < 0) { lane = taken.length; taken.push([]) }
+            taken[lane].push(p.slot)
+            p.lane = lane
+          }
+          levelLanes[d] = taken.length
+        }
+      }
+
+      const levelSize = Array.from({ length: depths }, (_, d) =>
+        Math.max(...placed.filter((p) => p.depth === d).map((p) => width(p.node))))
+      const levelH = BOX_H + SUB_H
+      const laneSize = (d: number) => (horizontal ? levelSize[d] : levelH) + LANE_GAP
+      const levelPos: number[] = []
+      let acc = 0
+      for (let d = 0; d < depths; d++) {
+        levelPos.push(acc)
+        acc += (horizontal ? levelSize[d] : levelH) + (levelLanes[d] - 1) * laneSize(d) + levelGap
+      }
+      const slot = (horizontal ? leafGap : Math.max(leafGap, ...placed.map((p) => width(p.node) + 20))) / lanes
+      const boxes = new Map<string, Box>()
+      for (const p of placed) {
+        const w = width(p.node)
+        const h = BOX_H + (p.node.sublabel ? SUB_H : 0)
+        const across = p.slot * slot + slot / 2
+        const along = levelPos[p.depth] + p.lane * laneSize(p.depth)
+        boxes.set(p.node.id, horizontal
+          ? { x: along, y: across - h / 2, w, h }
+          : { x: across - w / 2, y: along, w, h })
+      }
+      const span = Math.max(1, leaves) * slot + (lanes > 1 ? leafGap : 0)
+      const viewW = horizontal ? acc - levelGap : span
+      const viewH = horizontal ? span : acc - levelGap
+      return { placed, boxes, viewW, viewH, horizontal, displayLabels: new Map<string, { label: string; sublabel?: string }>() }
+    }
+
+    // Auto-layout mode: compact recursive subtree packing with crisp minimum/maximum card widths
+    const minW = Math.max(120, minNodeWidth)
+    const maxW = Math.max(minW + 40, maxNodeWidth)
+    const maxTitleChars = Math.max(14, Math.floor((maxW - AUTO_PAD_X * 2) / AUTO_CHAR_W))
+    const maxSubChars = Math.max(18, Math.floor((maxW - AUTO_PAD_X * 2) / AUTO_SUB_CHAR_W))
+
+    const displayLabels = new Map<string, { label: string; sublabel?: string }>()
+    const nodeDims = new Map<string, { w: number; h: number }>()
+
+    const measureNode = (n: TreeGraphNode) => {
+      const label = truncateText(n.label, maxTitleChars)
+      const sublabel = n.sublabel ? truncateText(n.sublabel, maxSubChars) : undefined
+      displayLabels.set(n.id, { label, sublabel })
+      const rawW = Math.max(
+        label.length * AUTO_CHAR_W + AUTO_PAD_X * 2,
+        (sublabel ? sublabel.length * AUTO_SUB_CHAR_W + AUTO_PAD_X * 2 : 0),
+      )
+      const w = Math.max(minW, Math.min(maxW, Math.ceil(rawW)))
+      const h = sublabel ? AUTO_BOX_H_DUAL : AUTO_BOX_H_SINGLE
+      nodeDims.set(n.id, { w, h })
+      return { w, h }
+    }
+
+    interface SubtreeInfo {
+      placed: Placed
+      children: SubtreeInfo[]
+      span: number
+      center: number
+    }
+
+    const siblingGap = Math.max(24, leafGap)
+
+    const buildInfo = (node: TreeGraphNode, depth: number, parent?: Placed): SubtreeInfo => {
+      const dims = measureNode(node)
       const p: Placed = { node, depth, slot: 0, lane: 0, parent }
       placed.push(p)
-      const kids = (node.children ?? []).map((c) => visit(c, depth + 1, p))
-      p.slot = kids.length ? (kids[0].slot + kids[kids.length - 1].slot) / 2 : leaves++
-      return p
-    }
-    visit(root, 0)
-
-    const width = (n: TreeGraphNode) =>
-      Math.max(n.label.length, (n.sublabel ?? '').length * 0.84, 9) * CHAR_W + 2 * PAD_X
-    const depths = Math.max(...placed.map((p) => p.depth)) + 1
-    const isLeaf = (p: Placed) => !(p.node.children ?? []).length
-    const lanes = Math.max(1, Math.floor(stagger))
-    const levelLanes = Array.from({ length: depths }, () => 1)
-    if (lanes > 1) {
-      for (let d = 0; d < depths; d++) {
-        const taken: number[][] = [[]]
-        const atLevel = placed.filter((p) => p.depth === d)
-        for (const p of atLevel.filter((q) => !isLeaf(q))) taken[0].push(p.slot)
-        for (const p of atLevel.filter(isLeaf).sort((a, b) => a.slot - b.slot)) {
-          let lane = taken.findIndex((ys) => ys.every((y) => Math.abs(y - p.slot) >= lanes))
-          if (lane < 0) { lane = taken.length; taken.push([]) }
-          taken[lane].push(p.slot)
-          p.lane = lane
-        }
-        levelLanes[d] = taken.length
+      const kids = (node.children ?? []).map((c) => buildInfo(c, depth + 1, p))
+      const selfSpan = horizontal ? dims.h : dims.w
+      if (kids.length === 0) {
+        return { placed: p, children: [], span: selfSpan, center: selfSpan / 2 }
       }
+      const kidsSpan = kids.reduce((sum, k) => sum + k.span, 0) + siblingGap * (kids.length - 1)
+      const totalSpan = Math.max(selfSpan, kidsSpan)
+      return { placed: p, children: kids, span: totalSpan, center: totalSpan / 2 }
     }
 
-    const levelSize = Array.from({ length: depths }, (_, d) =>
-      Math.max(...placed.filter((p) => p.depth === d).map((p) => width(p.node))))
-    const horizontal = orientation === 'horizontal'
-    const levelH = BOX_H + SUB_H
-    const laneSize = (d: number) => (horizontal ? levelSize[d] : levelH) + LANE_GAP
+    const rootInfo = buildInfo(root, 0)
 
-    // Auto-compute per-level gaps wide enough to fit the longest incoming edge pill cleanly
+    // Assign exact across-axis center coordinates top-down
+    const acrossCenter = new Map<string, number>()
+    const assignAcross = (info: SubtreeInfo, offset: number) => {
+      if (info.children.length === 0) {
+        acrossCenter.set(info.placed.node.id, offset + info.span / 2)
+        return
+      }
+      const kidsSpan = info.children.reduce((sum, k) => sum + k.span, 0) + siblingGap * (info.children.length - 1)
+      let cursor = offset + (info.span - kidsSpan) / 2
+      for (const k of info.children) {
+        assignAcross(k, cursor)
+        cursor += k.span + siblingGap
+      }
+      const firstC = acrossCenter.get(info.children[0].placed.node.id)!
+      const lastC = acrossCenter.get(info.children[info.children.length - 1].placed.node.id)!
+      acrossCenter.set(info.placed.node.id, (firstC + lastC) / 2)
+    }
+    assignAcross(rootInfo, 0)
+
+    // Compute per-depth level positions with comfortable room for edge pills
+    const depths = Math.max(...placed.map((p) => p.depth)) + 1
+    const levelDepthSize = Array.from({ length: depths }, (_, d) =>
+      Math.max(...placed.filter((p) => p.depth === d).map((p) => {
+        const dims = nodeDims.get(p.node.id)!
+        return horizontal ? dims.w : dims.h
+      })),
+    )
+
     const levelPos: number[] = []
     let acc = 0
     for (let d = 0; d < depths; d++) {
       levelPos.push(acc)
-      let gapAfter = levelGap
-      if (autoLayout && d + 1 < depths) {
+      if (d + 1 < depths) {
         const nextNodes = placed.filter((p) => p.depth === d + 1)
         const maxPill = nextNodes.reduce((m, p) => Math.max(m, p.node.edge ? pillWidth(p.node.edge) : 0), 0)
-        gapAfter = horizontal
-          ? Math.max(levelGap, maxPill + 52)
-          : Math.max(levelGap, 56)
+        const gapAfter = horizontal
+          ? Math.max(levelGap, maxPill + 54, 92)
+          : Math.max(levelGap, 66)
+        acc += levelDepthSize[d] + gapAfter
+      } else {
+        acc += levelDepthSize[d]
       }
-      acc += (horizontal ? levelSize[d] : levelH) + (levelLanes[d] - 1) * laneSize(d) + gapAfter
     }
-    const lastGap = levelGap
 
-    const effectiveLeafGap = autoLayout ? Math.max(leafGap, horizontal ? 62 : 44) : leafGap
-    const slot = (horizontal ? effectiveLeafGap : Math.max(effectiveLeafGap, ...placed.map((p) => width(p.node) + 20))) / lanes
     const boxes = new Map<string, Box>()
     for (const p of placed) {
-      const w = width(p.node)
-      const h = BOX_H + (p.node.sublabel ? SUB_H : 0)
-      const across = p.slot * slot + slot / 2
-      const along = levelPos[p.depth] + p.lane * laneSize(p.depth)
-      boxes.set(p.node.id, horizontal
-        ? { x: along, y: across - h / 2, w, h }
-        : { x: across - w / 2, y: along, w, h })
+      const { w, h } = nodeDims.get(p.node.id)!
+      const c = acrossCenter.get(p.node.id)!
+      const along = levelPos[p.depth]
+      if (horizontal) {
+        boxes.set(p.node.id, { x: along, y: c - h / 2, w, h })
+      } else {
+        boxes.set(p.node.id, { x: c - w / 2, y: along, w, h })
+      }
     }
-    const span = Math.max(1, leaves) * slot + (lanes > 1 ? effectiveLeafGap : 0)
-    const viewW = horizontal ? acc - lastGap : span
-    const viewH = horizontal ? span : acc - lastGap
-    return { placed, boxes, viewW, viewH, horizontal }
-  }, [root, orientation, leafGap, levelGap, stagger, autoLayout])
+
+    const viewW = horizontal ? acc : rootInfo.span
+    const viewH = horizontal ? rootInfo.span : acc
+    return { placed, boxes, viewW, viewH, horizontal, displayLabels }
+  }, [root, orientation, leafGap, levelGap, stagger, autoLayout, minNodeWidth, maxNodeWidth])
 
   const lit = useMemo(() => new Set(litIds ?? []), [litIds])
   const dim = useMemo(() => new Set(dimIds ?? []), [dimIds])
-  const { placed, boxes, viewW, viewH, horizontal } = layout
+  const { placed, boxes, viewW, viewH, horizontal, displayLabels } = layout
 
   // Legacy static mode (backwards-compatible)
   if (!autoLayout) {
@@ -354,7 +541,7 @@ export function TreeGraph({
     )
   }
 
-  // Auto-arranging state graph: compute node envelope, then every primary + extra arc, then exact tight viewBox + margin
+  // Auto-arranging state graph: compute node envelope, primary + smart DAG cross-edges, exact tight viewBox + margin
   const graphData = useMemo(() => {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
     for (const b of boxes.values()) {
@@ -368,7 +555,7 @@ export function TreeGraph({
     const primaryEdges = placed.filter((p) => p.parent).map((p) => {
       const fromId = p.parent!.node.id
       const toId = p.node.id
-      const geom = buildAutoEdge(boxes.get(fromId)!, boxes.get(toId)!, horizontal, false, 0, nodeBounds, p.node.edge)
+      const geom = buildAutoEdge(boxes.get(fromId)!, boxes.get(toId)!, horizontal, false, 0, 0, nodeBounds, p.node.edge)
       minX = Math.min(minX, geom.minX)
       maxX = Math.max(maxX, geom.maxX)
       minY = Math.min(minY, geom.minY)
@@ -376,7 +563,7 @@ export function TreeGraph({
       return { placed: p, fromId, toId, geom }
     })
 
-    // Sort extra edges by span (shorter spans get inner arcs, longer spans get outer arcs so arcs don't cross!)
+    // Sort extra edges by span and fan out edges sharing the same target node cleanly
     const validExtras = (extraEdges ?? [])
       .filter((e) => boxes.has(e.from) && boxes.has(e.to))
       .map((e) => {
@@ -387,8 +574,21 @@ export function TreeGraph({
       })
       .sort((a, b) => a.span - b.span)
 
+    const targetCounts = new Map<string, number>()
     const resolvedExtras = validExtras.map(({ edge }, idx) => {
-      const geom = buildAutoEdge(boxes.get(edge.from)!, boxes.get(edge.to)!, horizontal, true, idx, nodeBounds, edge.label)
+      const seen = targetCounts.get(edge.to) ?? 0
+      targetCounts.set(edge.to, seen + 1)
+      const fanOffset = seen === 0 ? 1 : (seen % 2 === 1 ? -Math.ceil(seen / 2) : Math.ceil(seen / 2) + 1)
+      const geom = buildAutoEdge(
+        boxes.get(edge.from)!,
+        boxes.get(edge.to)!,
+        horizontal,
+        true,
+        idx,
+        fanOffset,
+        nodeBounds,
+        edge.label,
+      )
       minX = Math.min(minX, geom.minX)
       maxX = Math.max(maxX, geom.maxX)
       minY = Math.min(minY, geom.minY)
@@ -424,24 +624,106 @@ export function TreeGraph({
     return set
   }, [hoveredNodeId, graphData])
 
-  // Natural rendered dimensions: crisp readable scale across wide cards without blowing up 1-node trees
-  const naturalW = Math.round(graphData.vbW * 1.28)
-  const naturalH = Math.round(graphData.vbH * 1.28)
+  // Compute rendered scale: never shrink below effectiveMinScale when viewport mode is active
+  const fitScale = useMemo(() => {
+    const availW = Math.max(320, viewportW - 24)
+    const availH = Math.max(260, viewportHeight - 24)
+    return Math.min(availW / graphData.vbW, availH / graphData.vbH, 1.15)
+  }, [viewportW, viewportHeight, graphData.vbW, graphData.vbH])
 
-  return (
+  const currentScale = zoomOverride ?? (useViewport ? Math.max(effectiveMinScale, Math.min(1.05, fitScale)) : 1.0)
+  const renderW = Math.round(graphData.vbW * currentScale)
+  const renderH = Math.round(graphData.vbH * currentScale)
+
+  const centerOnNode = useCallback((targetId?: string) => {
+    const el = viewportRef.current
+    if (!el) return
+    const targetBox = (targetId && boxes.get(targetId)) || boxes.get(root.id)
+    if (!targetBox) return
+    const cx = (targetBox.x + targetBox.w / 2 - graphData.vbX) * currentScale
+    const cy = (targetBox.y + targetBox.h / 2 - graphData.vbY) * currentScale
+    el.scrollTo({
+      left: Math.max(0, cx - el.clientWidth / 2),
+      top: Math.max(0, cy - el.clientHeight / 2),
+      behavior: 'smooth',
+    })
+  }, [boxes, root.id, graphData.vbX, graphData.vbY, currentScale])
+
+  // Auto-center active node once on mount or orientation change in viewport mode
+  const centeredOnceRef = useRef<string>('')
+  useEffect(() => {
+    if (!useViewport) return
+    const key = `${orientation}:${root.id}:${activeId ?? ''}`
+    if (centeredOnceRef.current === key) return
+    centeredOnceRef.current = key
+    const el = viewportRef.current
+    if (!el) return
+    const targetBox = (activeId && boxes.get(activeId)) || boxes.get(root.id)
+    if (!targetBox) return
+    const cx = (targetBox.x + targetBox.w / 2 - graphData.vbX) * currentScale
+    const cy = (targetBox.y + targetBox.h / 2 - graphData.vbY) * currentScale
+    el.scrollLeft = Math.max(0, cx - el.clientWidth / 2)
+    el.scrollTop = Math.max(0, cy - el.clientHeight / 2)
+  }, [useViewport, orientation, root.id, activeId, boxes, graphData.vbX, graphData.vbY, currentScale])
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!useViewport || e.button !== 0) return
+    const target = e.target as HTMLElement | SVGElement
+    if (target.closest('.lib-treegraph__node, .lib-treegraph-controls')) return
+    const el = viewportRef.current
+    if (!el) return
+    dragRef.current = { active: true, x: e.clientX, y: e.clientY, sl: el.scrollLeft, st: el.scrollTop, moved: false }
+    setIsDragging(true)
+  }
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return
+    const el = viewportRef.current
+    if (!el) return
+    const dx = e.clientX - dragRef.current.x
+    const dy = e.clientY - dragRef.current.y
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragRef.current.moved = true
+    el.scrollLeft = dragRef.current.sl - dx
+    el.scrollTop = dragRef.current.st - dy
+  }
+
+  const handleMouseUp = () => {
+    if (dragRef.current.active) {
+      dragRef.current.active = false
+      setIsDragging(false)
+    }
+  }
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!useViewport || !(e.ctrlKey || e.metaKey)) return
+    e.preventDefault()
+    const factor = e.deltaY < 0 ? 1.12 : 0.89
+    setZoomOverride((prev) => {
+      const base = prev ?? currentScale
+      return Math.max(0.45, Math.min(1.85, Number((base * factor).toFixed(2))))
+    })
+  }
+
+  const denseCrossEdges = graphData.resolvedExtras.length > 3
+
+  const svgNode = (
     <svg
-      className={['lib-treegraph', 'lib-treegraph--auto', className].filter(Boolean).join(' ')}
+      className={['lib-treegraph', 'lib-treegraph--auto', useViewport ? 'lib-treegraph--in-viewport' : '', className].filter(Boolean).join(' ')}
       viewBox={`${graphData.vbX} ${graphData.vbY} ${graphData.vbW} ${graphData.vbH}`}
-      style={{ maxWidth: `${naturalW}px`, maxHeight: `${Math.min(540, Math.max(180, naturalH))}px` }}
+      width={useViewport ? renderW : undefined}
+      height={useViewport ? renderH : undefined}
+      style={useViewport
+        ? { width: `${renderW}px`, height: `${renderH}px`, maxWidth: 'none', maxHeight: 'none' }
+        : { maxWidth: `${Math.round(graphData.vbW * 1.15)}px`, maxHeight: `${Math.min(620, Math.max(220, Math.round(graphData.vbH * 1.15)))}px` }}
       preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label={ariaLabel}
     >
       <defs>
-        <marker id={`arrow-${uid}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <marker id={`arrow-${uid}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
           <path d="M 0 1.5 L 9 5 L 0 8.5 z" className="lib-treegraph__arrow" />
         </marker>
-        <marker id={`arrow-lit-${uid}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+        <marker id={`arrow-lit-${uid}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M 0 1.5 L 9 5 L 0 8.5 z" className="lib-treegraph__arrow lib-treegraph__arrow--lit" />
         </marker>
         <marker id={`arrow-cross-${uid}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -458,6 +740,7 @@ export function TreeGraph({
           const isEdgeHovered = hoveredEdgeKey === edgeKey
           const isLit = Boolean(edge.lit) || isHoverMatch || isEdgeHovered
           const isDimmed = (hoveredNodeId !== null && !isHoverMatch) || (hoveredEdgeKey !== null && !isEdgeHovered)
+          const showPill = Boolean(edge.label) && (!denseCrossEdges || isHoverMatch || isEdgeHovered || Boolean(edge.lit))
           const cls = [
             'lib-treegraph__edge',
             'lib-treegraph__edge--cross',
@@ -483,9 +766,9 @@ export function TreeGraph({
                 d={geom.d}
                 markerEnd={`url(#${isLit ? `arrow-lit-${uid}` : `arrow-cross-${uid}`})`}
               />
-              {edge.label && (
+              {showPill && edge.label && (
                 <g className="lib-treegraph__pill" transform={`translate(${geom.lx},${geom.ly})`}>
-                  <rect x={-pw / 2} y={-9} width={pw} height={18} rx={9} />
+                  <rect x={-pw / 2} y={-10} width={pw} height={20} rx={10} />
                   <text className="lib-treegraph__edge-label" x={0} y={3.5} textAnchor="middle">
                     {edge.label}
                   </text>
@@ -533,7 +816,7 @@ export function TreeGraph({
               />
               {p.node.edge && (
                 <g className="lib-treegraph__pill" transform={`translate(${geom.lx},${geom.ly})`}>
-                  <rect x={-pw / 2} y={-9} width={pw} height={18} rx={9} />
+                  <rect x={-pw / 2} y={-10} width={pw} height={20} rx={10} />
                   <text className="lib-treegraph__edge-label" x={0} y={3.5} textAnchor="middle">
                     {p.node.edge}
                   </text>
@@ -549,6 +832,7 @@ export function TreeGraph({
         {placed.map((p) => {
           const b = boxes.get(p.node.id)!
           const n = p.node
+          const disp = displayLabels.get(n.id) ?? { label: n.label, sublabel: n.sublabel }
           const isHovered = hoveredNodeId === n.id
           const isDimmed = dim.has(n.id) || (hoverConnectedNodes !== null && !hoverConnectedNodes.has(n.id))
           const cls = [
@@ -561,6 +845,7 @@ export function TreeGraph({
             isDimmed ? 'is-dim' : '',
             onNodeClick ? 'is-clickable' : '',
           ].filter(Boolean).join(' ')
+          const titleY = disp.sublabel ? 25 : b.h / 2 + 5
           return (
             <g
               key={n.id}
@@ -570,16 +855,92 @@ export function TreeGraph({
               onMouseLeave={() => setHoveredNodeId(null)}
               onClick={onNodeClick ? () => onNodeClick(n) : undefined}
             >
-              <title>{n.sublabel ? `${n.label} (${n.sublabel})` : n.label}</title>
-              <rect width={b.w} height={b.h} rx={7} />
-              <text className="lib-treegraph__label" x={b.w / 2} y={BOX_H / 2 + 4} textAnchor="middle">{n.label}</text>
-              {n.sublabel && (
-                <text className="lib-treegraph__sublabel" x={b.w / 2} y={BOX_H + 5} textAnchor="middle">{n.sublabel}</text>
+              <title>{n.sublabel ? `${n.label} — ${n.sublabel}` : n.label}</title>
+              <rect className="lib-treegraph__card" width={b.w} height={b.h} rx={10} />
+              <rect className="lib-treegraph__accent" x={12} y={0} width={Math.max(24, b.w - 24)} height={3} rx={1.5} />
+              <text className="lib-treegraph__label" x={b.w / 2} y={titleY} textAnchor="middle">
+                {disp.label}
+              </text>
+              {disp.sublabel && (
+                <text className="lib-treegraph__sublabel" x={b.w / 2} y={44} textAnchor="middle">
+                  {disp.sublabel}
+                </text>
               )}
             </g>
           )
         })}
       </g>
     </svg>
+  )
+
+  if (!useViewport) return svgNode
+
+  return (
+    <div className="lib-treegraph-shell">
+      <div className="lib-treegraph-controls" aria-label="Graph zoom controls">
+        <button
+          type="button"
+          className="lib-treegraph-ctrl"
+          title="Zoom out"
+          onClick={() => setZoomOverride(Math.max(0.45, Number((currentScale - 0.15).toFixed(2))))}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="5" y1="12" x2="19" y2="12" /></svg>
+        </button>
+        <button
+          type="button"
+          className="lib-treegraph-ctrl lib-treegraph-ctrl--pct"
+          title="Reset to 100% readable size"
+          onClick={() => setZoomOverride(1.0)}
+        >
+          {Math.round(currentScale * 100)}%
+        </button>
+        <button
+          type="button"
+          className="lib-treegraph-ctrl"
+          title="Zoom in"
+          onClick={() => setZoomOverride(Math.min(1.85, Number((currentScale + 0.15).toFixed(2))))}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+        </button>
+        <button
+          type="button"
+          className="lib-treegraph-ctrl lib-treegraph-ctrl--text"
+          title="Fit full graph into view"
+          onClick={() => setZoomOverride(Math.max(0.45, Number(fitScale.toFixed(2))))}
+        >
+          Fit
+        </button>
+        {activeId && (
+          <button
+            type="button"
+            className="lib-treegraph-ctrl lib-treegraph-ctrl--text"
+            title="Center view on active node"
+            onClick={() => centerOnNode(activeId)}
+          >
+            Center Active
+          </button>
+        )}
+      </div>
+
+      <div
+        ref={viewportRef}
+        className={['lib-treegraph-viewport', isDragging ? 'is-dragging' : ''].filter(Boolean).join(' ')}
+        style={{ height: `${viewportHeight}px` }}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onWheel={handleWheel}
+      >
+        <div className="lib-treegraph-stage">
+          {svgNode}
+        </div>
+      </div>
+
+      <div className="lib-treegraph-footer">
+        <span>Drag background to pan · Scroll or use zoom buttons · Hover any node to trace links</span>
+        <span>{placed.length} nodes</span>
+      </div>
+    </div>
   )
 }

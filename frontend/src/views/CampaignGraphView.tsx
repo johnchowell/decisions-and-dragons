@@ -826,16 +826,7 @@ export function CampaignGraphView({
             </div>
           </div>
         ) : (
-          <div
-            style={{
-              border: '1px solid var(--lib-line-soft)',
-              borderRadius: 8,
-              background: 'var(--lib-input-bg)',
-              overflowX: 'auto',
-              padding: '10px 6px',
-              marginBottom: 14,
-            }}
-          >
+          <div style={{ marginBottom: 14 }}>
             <TreeGraph
               root={treeModel.root}
               extraEdges={treeModel.extraEdges}
@@ -844,9 +835,14 @@ export function CampaignGraphView({
               dimIds={treeModel.dimIds}
               orientation={orientation}
               autoLayout
-              margin={44}
-              levelGap={74}
-              leafGap={44}
+              zoomable
+              minScale={1.0}
+              minNodeWidth={236}
+              maxNodeWidth={310}
+              viewportHeight={620}
+              margin={48}
+              levelGap={orientation === 'horizontal' ? 124 : 84}
+              leafGap={orientation === 'horizontal' ? 32 : 36}
               onNodeClick={(n) => void handleGraphNodeClick(n)}
               onEdgeClick={(e) => void handleGraphEdgeClick(e)}
               ariaLabel="Interactive campaign event graph"

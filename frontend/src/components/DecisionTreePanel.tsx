@@ -147,10 +147,15 @@ export function DecisionTreePanel({
           litIds={litIds}
           activeId={activeId}
           orientation={orientation}
-          leafGap={62}
-          levelGap={110}
+          leafGap={32}
+          levelGap={116}
           autoLayout
-          margin={36}
+          zoomable={nodes.length > 5}
+          minScale={0.95}
+          minNodeWidth={172}
+          maxNodeWidth={250}
+          viewportHeight={440}
+          margin={38}
           extraEdges={extraEdges}
           onNodeClick={onSelectNode ? (node) => onSelectNode(Number(node.id)) : undefined}
           onEdgeClick={onSelectNode ? (edge) => onSelectNode(Number(edge.to)) : undefined}
