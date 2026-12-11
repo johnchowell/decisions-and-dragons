@@ -73,6 +73,10 @@ class DecisionsServerTests(unittest.TestCase):
         self.assertEqual(health["storage"], "json")
         self.assertEqual(Path(health["lorePath"]), self.lore_file.resolve())
 
+        code, api_health = self.client.request("GET", "/api/health")
+        self.assertEqual(code, 200)
+        self.assertTrue(api_health["ok"])
+
         code, status = self.client.request("GET", "/api/status")
         self.assertEqual(code, 200)
         self.assertTrue(status["d3"]["ok"])

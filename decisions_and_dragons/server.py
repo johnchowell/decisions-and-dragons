@@ -133,7 +133,7 @@ class DecisionsHandler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         try:
-            if path == "/health" and method == "GET":
+            if path in ("/health", "/api/health") and method == "GET":
                 d3 = self.server.engine.health()
                 self._send_json(200, {
                     "ok": True,

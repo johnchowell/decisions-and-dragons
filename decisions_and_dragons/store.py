@@ -1605,6 +1605,8 @@ class JsonLoreStore:
                     "scenes": self.list_scenes(),
                     "events": self.list_timeline_events(None, 500),
                 },
+                "playtestScenarios": self.list_playtest_scenarios(),
+                "history": self.list_history(None, 500),
             }
 
     def import_lore_bundle(self, raw: dict[str, Any]) -> dict[str, Any]:
@@ -1688,6 +1690,11 @@ class JsonLoreStore:
             self._data["scenes"].append(copy.deepcopy(sc))
         for ev in tl.get("events") or []:
             self._data["timelineEvents"].append(copy.deepcopy(ev))
+
+        for ps in bundle.get("playtestScenarios") or []:
+            self._data["playtestScenarios"].append(copy.deepcopy(ps))
+        for h in bundle.get("history") or []:
+            self._data["history"].append(copy.deepcopy(h))
 
         self._recompute_counters_locked()
 
